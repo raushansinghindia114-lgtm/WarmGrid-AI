@@ -1,8 +1,8 @@
 # WarmGrid AI architecture
 
-## Phase 1 runtime
+## Phase 2 local runtime
 
-The two local processes verify a single integration path. The browser can display the project overview even if FastAPI is unavailable. The API has no persistence, background workers, outbound requests, or AWS clients.
+The React page still renders without the backend. FastAPI additionally exposes versioned simulation endpoints backed by DynamoDB Local. Only the separate report importer contacts DUSIB. No cloud resources are required.
 
 ```mermaid
 flowchart LR
@@ -11,6 +11,12 @@ flowchart LR
     Vite -->|Proxy /health| API[FastAPI on 127.0.0.1 port 8000]
     Env[Environment and optional root .env] --> Settings[Pydantic settings]
     Settings --> API
+    Client[API client or Swagger UI] -->|/api/v1| API
+    API --> Services[Validation and lifecycle services]
+    Services --> Repo[Typed repositories]
+    Repo -->|boto3| DB[(DynamoDB Local port 8001)]
+    DUSIB[Public occupancy report] --> Import[Optional importer]
+    Import --> Snapshot[Local JSON snapshot]
 ```
 
 ### Request path
@@ -27,20 +33,61 @@ flowchart LR
 | Setting | Local default | Use |
 | --- | --- | --- |
 | `WARMGRID_ENV` | `development` | Validated environment label, also accepts `test` and `production` |
-| `AWS_PROFILE` | `warmgrid` | Future local SDK configuration |
-| `AWS_REGION` | `us-east-1` | Future regional configuration |
+| `AWS_PROFILE` | `warmgrid` | Local SDK profile or an empty in-memory profile of that name |
+| `AWS_REGION` | `us-east-1` | Region selected for boto3 |
+| `DYNAMODB_ENDPOINT_URL` | `http://127.0.0.1:8001` | Only loopback HTTP endpoints are accepted |
+| `DYNAMODB_TABLE` | `warmgrid-local` | Table shared by the five entity types |
 
-The variables only describe configuration. Startup does not look up credentials, validate a profile against AWS, or create resources.
+Loading FastAPI creates no tables or clients. The data routes use a request-scoped boto3 resource with bounded timeouts, no proxy, an explicit local endpoint and randomly generated local signing values. Configured AWS credentials are never used to sign emulator requests. The Docker image is pinned by digest. Its shared local database uses a named volume and a loopback-only port.
+
+## Local data model
+
+The CLI verifies or creates a single table. Every record uses string keys `kind` and `id`. The latter is a canonical UUID. `payload` is the model's JSON representation including the source label. This preserves timestamps and numeric values through Pydantic without relying on boto3 float serialization. The private `revision` is a fresh UUID after every write.
+
+| Partition key `kind` | Sort key | `by_state` index partition `bucket` |
+| --- | --- | --- |
+| Shelter | Shelter UUID | `Shelter#OPEN`, `Shelter#FULL`, or `Shelter#CLOSED` |
+| AssistanceRequest | Request UUID | `AssistanceRequest#<status>` |
+| Volunteer | Volunteer UUID | `Volunteer#True` or `Volunteer#False` |
+| Allocation | Recommendation UUID | `Allocation#<status>` |
+| AuditEvent | Event UUID | Omitted from the index |
+
+The global secondary index sorts by `id` and projects all fields. Base reads use strong consistency. Indexed results may lag recent writes. Queries resume after the previous page's final UUID, and the repository reads one extra matching item to determine whether a cursor is needed. It filters priority and recommendation references while traversing paginated results. Keep filters unchanged between pages. The sort order is UUID order, independent of creation time.
+
+The dashboard aggregates paginated base queries for the small demo inventory. Total capacity includes closed shelters. Available capacity includes only open shelters. Volunteer availability in the summary also requires spare workload. Recommendations count only unapproved proposals. These reads do not form an atomic snapshot. The small number of partition keys, application-side secondary filters and full inventory aggregation need a scale review before production.
+
+## Request lifecycle and consistency
+
+| From | Permitted next states |
+| --- | --- |
+| PENDING | REVIEWED, CANCELLED |
+| REVIEWED | ALLOCATED, UNALLOCATED, CANCELLED |
+| UNALLOCATED | REVIEWED, CANCELLED |
+| ALLOCATED | IN_PROGRESS, CANCELLED |
+| IN_PROGRESS | COMPLETED, CANCELLED |
+| COMPLETED, CANCELLED | None |
+
+New requests always start pending. A status update cannot directly supply assignment IDs. Moving to ALLOCATED requires explicit human approval of a matching RECOMMENDED record. The service checks group size against current open capacity and checks the volunteer's availability and assignment limit. One conditional transaction writes the request, its audit event and the approved recommendation, and checks both inventory revisions. Other transitions atomically update the request and append an audit event. Illegal or stale transitions produce a conflict. Cancelled records retain previous identifiers for history.
+
+The approval flag is a simulated acknowledgement. There is no authentication, capacity hold, workload change, dispatch or optimization. Only hand-authored demo recommendations exist. Approval does not prevent two different requests from referring to the same places. No real-world use is supported.
+
+Creates require an absent key. Retrying a POST with the same UUID returns 409. PATCH merges permitted changes, validates the resulting record, and compares the revision read by that operation before writing. It detects races during the read/write cycle. Client-side stale edits submitted later still need a future version precondition. Duplicate seeding skips existing keys. A zero-availability open shelter becomes full, and adding places to a full shelter reopens it unless explicitly closed.
+
+## API and trust boundaries
+
+`routes.py` defines the HTTP contracts, `services.py` handles state and summaries, and `repository.py` owns DynamoDB reads and writes. The [API reference](../README.md#phase-2-api) lists all methods. HTTP errors have a stable code, message and field list. SDK failures produce a sanitized 503. Structured application logs include method, route template, latency and status. Use `--no-access-log` on Uvicorn to suppress its independent raw URL log.
+
+The [report importer](../scripts/import_dusib.py) preserves historical observations from the [DUSIB report](https://delhishelterboard.in/occupancy-report/). It reads only the public location link in each shelter row. It validates date and shift headers, records missing values as null and replaces the ignored JSON output only after parsing succeeds. See [data provenance](../data/README.md). Simulation records never receive official labels.
 
 ### Verification
 
-- Pytest uses HTTPX's ASGI transport to exercise the health contract without a socket. Settings tests isolate environment variables and use a credential-free test file.
+- Pytest uses HTTPX's ASGI transport to exercise the health contract without a socket. Settings tests isolate environment variables and use a credential-free test file. Moto tests cover persistence, conflicts, pagination, approval checks and dashboard aggregation. The importer uses offline HTML fixtures in tests.
 - Vitest and Testing Library render the page in jsdom with controlled responses. Tests cover the prototype notice, roles, navigation, API success, invalid responses, and network failure.
 - `scripts/smoke.ps1` verifies both HTTP paths and the Vite entry page against running processes. See [local setup](../README.md#local-setup).
 
 ## Proposed architecture for later phases
 
-Everything below is a design constraint or proposal. No workflows, integrations, tables, agents, or infrastructure have been implemented.
+The remaining design concerns authenticated, operational use. The simulation and local database above are the current implementation.
 
 ### Responsibility and access
 
@@ -84,7 +131,7 @@ A useful acceptance test is two concurrent approvals for one remaining bed. At m
 
 ### Data provenance and privacy
 
-Phase 1 contains no operational records. The illustration is decorative. Future demonstrations should use synthetic fixtures with visible **SIMULATED** labels and isolated storage. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
+Phase 2 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
 
 Collect the minimum necessary data. Exclude names, exact locations, free-text reports, access tokens, and contact details from general logs. Design redaction and review before sending any data to an AI provider.
 

@@ -1,0 +1,12 @@
+services:
+  dynamodb:
+    image: amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+    command: "-jar DynamoDBLocal.jar -sharedDb -dbPath /db -disableTelemetry"
+    user: root
+    ports:
+      - "127.0.0.1:8001:8000"
+    volumes:
+      - warmgrid-db:/db
+
+volumes:
+  warmgrid-db:

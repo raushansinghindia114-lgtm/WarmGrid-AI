@@ -1,6 +1,6 @@
 # WarmGrid AI contributor guide
 
-This file applies to the entire repository. The current milestone is **Phase 1, local foundation**. Stop after Phase 1 until the owner requests another phase. See [README.md](README.md) for commands and [docs/architecture.md](docs/architecture.md) for boundaries.
+This file applies to the entire repository. The current milestone is **Phase 2, local data and APIs**. Stop after Phase 2 until the owner requests another phase. See [README.md](README.md) for commands and [docs/architecture.md](docs/architecture.md) for boundaries.
 
 ## Product requirements
 
@@ -12,8 +12,8 @@ The current user interface must identify the prototype and avoid implying that r
 
 - Keep `frontend/` a React, TypeScript, Vite, and Tailwind client. A single read-only health indicator uses the Vite proxy. Defer Leaflet and maps until a location workflow is authorized.
 - Keep `backend/` a Python 3.12 FastAPI application. Use Pydantic for settings and public contracts. Keep `GET /health` independent of network services. Reading configuration must have no side effects.
-- Reserve `infrastructure/` for a later approved deployment. Keep `scripts/` for local developer commands, `data/` for approved synthetic fixtures, and `docs/` for architecture and decisions.
-- Defer AWS SDK clients, database tables, AI agents, live weather calls, optimization code, authentication, and business workflows. Do not deploy or create billable resources.
+- Reserve `infrastructure/` for a later approved deployment. Keep `scripts/` for local developer commands, `data/` for data provenance and ignored snapshots, and `docs/` for architecture and decisions.
+- Use boto3 with DynamoDB Local only. Keep DUSIB snapshots separate from simulated workflows. Defer AI agents, live weather, optimization, authentication and reservations. Do not deploy or create billable resources.
 
 ## Engineering conventions
 
@@ -33,9 +33,9 @@ The current user interface must identify the prototype and avoid implying that r
 
 ## Milestones
 
-1. **Current** — repository, documentation, typed configuration, liveness, static landing page, and local verification.
-2. **Proposed** — define role permissions and data contracts, then prototype workflows with synthetic data.
-3. **Proposed** — persistence, concurrency controls, deterministic planning, and human review.
+1. **Complete** — repository, documentation, typed configuration, liveness, static landing page, and local verification.
+2. **Current** — local persistence, data contracts, REST APIs, public occupancy normalization, simulated workflows and approval records.
+3. **Proposed** — concurrency-safe reservations, deterministic planning and authenticated review.
 4. **Proposed** — optional weather, mapping, and AI assistance with explicit failure modes.
 5. **Proposed** — security and cost review, deployment and monitoring only with separate authorization.
 
