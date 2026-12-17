@@ -1,0 +1,44 @@
+# WarmGrid AI contributor guide
+
+This file applies to the entire repository. The current milestone is **Phase 1, local foundation**. Stop after Phase 1 until the owner requests another phase. See [README.md](README.md) for commands and [docs/architecture.md](docs/architecture.md) for boundaries.
+
+## Product requirements
+
+WarmGrid AI is a hackathon prototype for cold-wave response and shelter resource allocation. Citizens will report people who may need assistance. Volunteers will handle approved requests. NGO administrators will manage shelters, review allocations, and approve assignments. A role description in the UI grants no permissions.
+
+The current user interface must identify the prototype and avoid implying that reports, reservations, or dispatch are live. Do not collect information about real people in this phase.
+
+## Architecture and scope
+
+- Keep `frontend/` a React, TypeScript, Vite, and Tailwind client. A single read-only health indicator uses the Vite proxy. Defer Leaflet and maps until a location workflow is authorized.
+- Keep `backend/` a Python 3.12 FastAPI application. Use Pydantic for settings and public contracts. Keep `GET /health` independent of network services. Reading configuration must have no side effects.
+- Reserve `infrastructure/` for a later approved deployment. Keep `scripts/` for local developer commands, `data/` for approved synthetic fixtures, and `docs/` for architecture and decisions.
+- Defer AWS SDK clients, database tables, AI agents, live weather calls, optimization code, authentication, and business workflows. Do not deploy or create billable resources.
+
+## Engineering conventions
+
+- Use small, single-purpose modules and explicit dependencies. Introduce interfaces at genuine boundaries as they emerge. Avoid speculative layers, framework wrappers, and empty service trees.
+- Follow Python type hints and snake_case. Use strict TypeScript, PascalCase for components, and camelCase for functions and variables. Prefer semantic HTML, keyboard navigation, and responsive layouts.
+- Keep business decisions independent of HTTP, UI, persistence, and model providers. Validate untrusted input at boundaries. Never use client-side visibility as authorization.
+- Use the root Python 3.12 virtual environment. Report a missing runtime before considering any substitution. Update Python dependency manifests and the npm lockfile with dependency changes.
+- Test public behavior with Pytest or Vitest. Isolate external I/O and keep tests deterministic. Add regression tests for defects. Keep the README and architecture document aligned with behavior.
+
+## Security and safety
+
+- Never commit secrets, credentials, local environment files, private keys, personal records, or precise locations. Use synthetic test data with explicit provenance and clear simulation labels. Browser bundles and `VITE_*` values are public.
+- Default local AWS settings are `AWS_PROFILE=warmgrid` and `AWS_REGION=us-east-1`. Allow environment overrides. Local development and tests require no AWS account. Future deployed workloads must use least-privilege roles.
+- Minimize sensitive data, redact logs and model inputs, and require server-side authorization for every protected action in later phases. Treat model output as untrusted.
+- Only deterministic, versioned rules and OR-Tools may produce allocation proposals. Define a stable tie-breaker. Bedrock and LangGraph may support explanation or summarization only. Require explicit authorized human approval for real assignments.
+- Before implementing reservations, define conditional capacity checks, atomic writes, idempotency keys, expiry handling, and audit records. Test races, retries, and stale approvals before enabling writes.
+
+## Milestones
+
+1. **Current** — repository, documentation, typed configuration, liveness, static landing page, and local verification.
+2. **Proposed** — define role permissions and data contracts, then prototype workflows with synthetic data.
+3. **Proposed** — persistence, concurrency controls, deterministic planning, and human review.
+4. **Proposed** — optional weather, mapping, and AI assistance with explicit failure modes.
+5. **Proposed** — security and cost review, deployment and monitoring only with separate authorization.
+
+## Before finishing a change
+
+Run `.\.venv\Scripts\python.exe -m pytest backend` from the repository root. In `frontend/`, run `npm.cmd test` and `npm.cmd run build`. Start both servers and verify `scripts/smoke.ps1` for integration changes. Inspect `git status --short` for generated files and secrets. Report checks, failures, and any remaining limitations.

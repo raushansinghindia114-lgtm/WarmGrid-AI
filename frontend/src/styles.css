@@ -1,0 +1,75 @@
+@import "tailwindcss";
+@import "@fontsource-variable/manrope";
+
+@theme {
+  --font-sans: "Manrope Variable", sans-serif;
+  --color-ember: #e85822;
+}
+
+body {
+  color: #152d4a;
+}
+
+.wrap {
+  width: min(88%, 1160px);
+  margin-inline: auto;
+}
+
+h1 {
+  font-size: clamp(2.5rem, 5.25vw, 4.75rem);
+  line-height: 1.08;
+}
+
+h2 {
+  font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+  font-weight: 800;
+  letter-spacing: -.04em;
+  text-align: center;
+}
+
+a:focus-visible {
+  outline: 3px solid #2163aa;
+  outline-offset: 5px;
+}
+
+nav a:hover, footer a:hover {
+  color: #ba4111;
+}
+
+.hero {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(110deg, #f3f9ff, #deefff);
+}
+
+.winter {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: min(64%, 1020px);
+  height: 100%;
+  max-height: 49vw;
+  mask-image: linear-gradient(to bottom, transparent, black 10%);
+}
+
+@media (width < 48rem) {
+  .winter {
+    position: relative;
+    margin-top: -2rem;
+    width: 100%;
+    height: auto;
+    max-height: none;
+    aspect-ratio: 900 / 560;
+    mask-image: linear-gradient(to bottom, transparent, black 24%);
+  }
+
+  h1 {
+    font-size: clamp(2.2rem, 10vw, 4rem);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}

@@ -1,0 +1,44 @@
+# Local settings and secrets
+.env
+.env.*
+!.env.example
+.aws/
+*.pem
+*.key
+*.pfx
+*.p12
+*.tfstate*
+.terraform/
+.aws-sam/
+cdk.out/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+
+# Frontend and test output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.vite/
+*.local
+*.log
+
+# Workstation files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Keep local datasets out of source control
+data/*
+!data/README.md
