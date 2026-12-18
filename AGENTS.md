@@ -1,6 +1,6 @@
 # WarmGrid AI contributor guide
 
-This file applies to the entire repository. The current milestone is **Phase 3.1, shared allocation proposals**. Stop after Phase 3.1 until the owner requests another phase. See [README.md](README.md) for commands and [docs/architecture.md](docs/architecture.md) for boundaries.
+This file applies to the entire repository. The current milestone is **Phase 4, assisted incident reporting**. Stop after Phase 4 until the owner requests another phase. See [README.md](README.md) for commands and [docs/architecture.md](docs/architecture.md) for boundaries.
 
 ## Product requirements
 
@@ -13,7 +13,7 @@ The current user interface must identify the prototype and avoid implying that r
 - Keep `frontend/` a React, TypeScript, Vite, and Tailwind client. A single read-only health indicator uses the Vite proxy. Defer Leaflet and maps until a location workflow is authorized.
 - Keep `backend/` a Python 3.12 FastAPI application. Use Pydantic for settings and public contracts. Keep `GET /health` independent of network services. Reading configuration must have no side effects.
 - Reserve `infrastructure/` for a later approved deployment. Keep `scripts/` for local developer commands, `data/` for data provenance and ignored snapshots, and `docs/` for architecture and decisions.
-- Use boto3 with DynamoDB Local only. Keep DUSIB snapshots separate from simulated workflows. Defer AI agents, live weather, authentication and real-world reservations. Do not deploy or create billable resources.
+- Keep database access limited to DynamoDB Local. Keep DUSIB snapshots separate from simulated workflows. Defer maps, production authentication and real-world reservations. Do not deploy or create billable resources.
 
 ## Engineering conventions
 
@@ -28,16 +28,18 @@ The current user interface must identify the prototype and avoid implying that r
 - Never commit secrets, credentials, local environment files, private keys, personal records, or precise locations. Use synthetic test data with explicit provenance and clear simulation labels. Browser bundles and `VITE_*` values are public.
 - Default local AWS settings are `AWS_PROFILE=warmgrid` and `AWS_REGION=us-east-1`. Allow environment overrides. Local development and tests require no AWS account. Future deployed workloads must use least-privilege roles.
 - Minimize sensitive data, redact logs and model inputs, and require server-side authorization for every protected action in later phases. Treat model output as untrusted.
-- Only deterministic, versioned rules and OR-Tools may produce allocation proposals. Define a stable tie-breaker. Bedrock and LangGraph may support explanation or summarization only. Require explicit authorized human approval for real assignments.
+- Only deterministic, versioned rules and OR-Tools may produce allocation proposals. Define a stable tie-breaker. Use Bedrock only for untrusted extraction. LangGraph may coordinate advisory tasks. Keep priority deterministic and require explicit citizen confirmation and simulated reviewer approval before storing a reviewed incident. Require explicit authorized human approval for real assignments.
 - Preview may write only bounded proposal metadata to the shared table. Check expiry in the application even while DynamoDB TTL cleanup is pending. Keep proposal consumption, conditional reservation writes, audit records and idempotency receipts atomic. Test races, restarts, retries and stale approvals.
+
+Default to manual input and disabled weather. Use only fixed synthetic reports with mock inference. Keep live Bedrock opt-in and local, with a private server key and bounded usage. Never run paid inference or evaluation without explicit approval. Send only confirmed, rounded coordinates and weather parameters to Open-Meteo. Keep raw reports, model output and credentials out of logs and persistence. No stateful conversation storage or operational writes from scenarios.
 
 ## Milestones
 
 1. **Complete** — repository, documentation, typed configuration, liveness, static landing page, and local verification.
 2. **Complete** — local persistence, data contracts, REST APIs, public occupancy normalization, simulated workflows and approval records.
 3. **Complete** — deterministic planning, simulated human review, transactional reservations and benchmarks.
-   - **3.1 Current** — shared DynamoDB proposals, expiry checks, cross-process confirmation and deployment planning only.
-4. **Proposed** — optional weather, mapping, and AI assistance with explicit failure modes.
+   - **3.1 Complete** — shared DynamoDB proposals, expiry checks, cross-process confirmation and deployment planning only.
+4. **Current** — multilingual report extraction, weather and priority suggestions with simulated human review.
 5. **Proposed** — security and cost review, deployment and monitoring only with separate authorization.
 
 ## Before finishing a change

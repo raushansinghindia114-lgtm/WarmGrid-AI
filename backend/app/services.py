@@ -51,14 +51,18 @@ def available(volunteer: Volunteer) -> bool:
     return volunteer.availability and volunteer.active_assignments < volunteer.max_assignments
 
 
-def change_status(
-    store: Store, id: UUID, change: StatusChange, settings: Settings
-) -> AssistanceRequest:
-    request, revision = store.requests.read(id)
+def validate_transition(request: AssistanceRequest, change: StatusChange) -> None:
     if change.status not in TRANSITIONS[request.status]:
         raise DomainError(
             "invalid_transition", f"Cannot move from {request.status} to {change.status}."
         )
+
+
+def change_status(
+    store: Store, id: UUID, change: StatusChange, settings: Settings
+) -> AssistanceRequest:
+    request, revision = store.requests.read(id)
+    validate_transition(request, change)
 
     if request.allocation_id:
         if change.status == State.CANCELLED:
@@ -91,16 +95,24 @@ def change_status(
         )
         return updated
 
+    updated, event = status_update(request, change)
+    store.transition([(updated, revision)], event, [])
+    return updated
+
+
+def status_update(
+    request: AssistanceRequest, change: StatusChange
+) -> tuple[AssistanceRequest, AuditEvent]:
+    """Prepare a simple status change after transition and reservation checks."""
     event = AuditEvent(
-        entity_id=id,
+        entity_id=request.id,
         event_type=EventType.STATUS_CHANGED,
         metadata={"from": request.status.value, "to": change.status.value},
     )
     updated = AssistanceRequest.model_validate(
         {**request.model_dump(), "status": change.status, "updated_at": event.timestamp}
     )
-    store.transition([(updated, revision)], event, [])
-    return updated
+    return updated, event
 
 
 def dashboard(store: Store) -> Dashboard:

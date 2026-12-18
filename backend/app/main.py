@@ -11,17 +11,19 @@ from starlette.exceptions import HTTPException
 
 from .config import Settings
 from .errors import DomainError
+from .reporting.api import router as reporting_router
 from .routes import ErrorDetail, ErrorResponse, health, router
 
 app = FastAPI(
     title="WarmGrid AI",
-    version="0.3.1",
+    version="0.4.0",
     description="Local simulation only. No live assistance or dispatch. "
     "Use next_cursor as cursor to continue a filtered list.",
 )
 app.state.settings = Settings()
 app.add_api_route("/health", health, tags=["Health"])
 app.include_router(router)
+app.include_router(reporting_router)
 
 log = logging.getLogger("warmgrid")
 log.setLevel(logging.INFO)

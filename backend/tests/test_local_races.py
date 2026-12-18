@@ -15,6 +15,9 @@ from app.database import connect, initialize
 from app.errors import DomainError
 from app.models import AssistanceRequest, Shelter
 from app.proposals import PreviewInput, preview
+from app.reporting.contracts import Review
+from app.reporting.review import approve
+from app.reporting.weather import WeatherService
 from app.repository import Store
 from app.reservations import Approval, Confirmation, cancel, confirm
 
@@ -217,3 +220,28 @@ def test_proposal_lost_during_commit_aborts_reservation(local, shelter_data, pos
     assert db.shelters.read(shelter.id)[0] == shelter
     assert db.requests.read(row.id)[0] == row
     assert db.table.scan()["Count"] == 2
+
+
+@pytest.mark.parametrize("identical_key", [True, False])
+def test_simultaneous_report_approval(local, position, identical_key):
+    db, settings = local
+    settings.weather_mode = "off"
+    body = Review(
+        report_id=uuid4(),
+        facts={"people_count": 2, "location_text": "Demo"},
+        coordinates={**position, "confirmed": True},
+        priority="MEDIUM",
+        citizen_confirmed=True,
+        human_approved=True,
+    )
+    results = race(
+        settings,
+        lambda session, i: approve(
+            body, "shared" if identical_key else str(i), session, settings, WeatherService()
+        ),
+    )
+    assert results.count(None) == (0 if identical_key else 1)
+    if identical_key:
+        assert results[0] == results[1]
+    assert len(list(db.requests.records())) == len(list(db.events.records())) == 1
+    assert db.table.scan()["Count"] == 3

@@ -1,6 +1,6 @@
 # WarmGrid AI architecture
 
-## Phase 3.1 local runtime
+## Phase 4 local runtime
 
 The React page still renders without the backend. FastAPI additionally exposes versioned simulation endpoints backed by DynamoDB Local. Only the separate report importer contacts DUSIB. No cloud resources are required.
 
@@ -13,6 +13,12 @@ flowchart LR
     Settings --> API
     Client[API client or Swagger UI] -->|/api/v1| API
     API --> Services[Validation and lifecycle services]
+    API --> Reporting[Stateless LangGraph workflow]
+    Reporting -->|Opt-in text extraction| Nova[Bedrock Converse]
+    Reporting -->|Confirmed coordinates only| Forecast[Open-Meteo or simulation]
+    Reporting --> Rules[Deterministic advisory score]
+    API --> Review[Explicit simulated human approval]
+    Review --> Repo
     Services --> Engine[Read-only eligibility and allocation engine]
     Engine --> Greedy[Priority-aware nearest shelter]
     Engine --> Solver[OR-Tools CP-SAT]
@@ -56,6 +62,7 @@ The CLI verifies or creates a single table. Every record uses string keys `kind`
 | Allocation | Recommendation UUID | `Allocation#<status>` |
 | AuditEvent | Event UUID | Omitted from the index |
 | Receipt | UUID derived from simulated reviewer and key | Omitted from the index |
+| ReportReceipt | UUID derived from simulated reviewer and report retry key | Omitted from the index |
 | Proposal | Proposal UUID | Omitted from the index |
 
 Proposal rows have their own compact format. The sort key `id` holds the API's `proposal_id`. Other attributes are `strategy`, UTC `created_at`, numeric `expires_at`, `status` and `pairs`. Each entry in the JSON string `pairs` contains only request and shelter UUIDs and their two observed revision UUIDs. No location, description, capacity, solver output or reviewer identity is copied. The repository bounds proposals at 1,000 assignments and the encoded field at 320 KiB, leaving space for the fixed fields and names within the [DynamoDB item size limit](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Constraints.html).
@@ -78,6 +85,14 @@ The dashboard aggregates paginated base queries for the small demo inventory. To
 | COMPLETED, CANCELLED | None |
 
 New requests always start pending. A status update cannot directly supply assignment IDs. Only reviewed groups participate in planning. Legacy hand-authored recommendations still require a matching request, an available volunteer and an explicit approval. Their approval now performs a conditional bed reservation. New plans support a shelter reservation without volunteer selection.
+
+## Reporting boundary
+
+The [reporting package](../backend/app/reporting/) accepts bounded text or a complete set of corrections. LangGraph runs without a checkpointer. The client retains the report UUID and supplies corrected facts. Only transient weather caching, rate counters and aggregate diagnostics use worker memory. The [workflow guide](ai-workflow.md) documents the conditions and provider restrictions.
+
+Approval uses a separate route. The local reviewer identity is server-defined. A stable request UUID derived from the report ID protects against a second approval under a new key. The service validates the ordinary PENDING → REVIEWED transition, then writes the reviewed request, status audit and ReportReceipt together with absent-key conditions. The receipt stores a fingerprint and original outcome identifiers, so replay needs neither a new weather lookup nor a model call. Failed writes leave no partially created request. Keep idempotency keys distinct for different reports. Report IDs correlate submissions and confer no privileges.
+
+Neither the graph nor the model can approve assignments. The existing allocation service sees only the resulting reviewed record. Demonstrations call the pure planning function with synthetic inputs and have no repository access.
 
 ## Allocation boundary
 
@@ -126,7 +141,7 @@ Before accepting reports, design authentication, enforce permissions at the API,
 | FastAPI and Pydantic | Validate requests, check permissions, coordinate use cases | Reject invalid input and unauthorized changes before invoking services |
 | Open-Meteo adapter | Supply time-stamped weather context | Show missing or stale weather explicitly and preserve the last observation time |
 | Google OR-Tools | Generate feasible proposals using approved constraints and objectives | Return an explicit unresolved outcome when no valid plan exists |
-| Amazon Bedrock and LangGraph | Assist with redacted report summaries and explanations | Keep structured data and the review workflow usable when assistance fails |
+| Amazon Bedrock and LangGraph | Coordinate extraction and human review of synthetic reports | Keep structured data and the review workflow usable when assistance fails |
 | Amazon DynamoDB | Store authorized state and support conditional writes | Reject stale updates and prevent capacity from being consumed twice |
 
 Add modules when a real use case needs them. Keep HTTP validation, domain decisions, and I/O separate. Make time, data versions, and policy inputs explicit so a proposal can be reproduced independently of a web request.
@@ -150,7 +165,7 @@ The DynamoDB Local suite synchronizes competing writes for one remaining bed, du
 
 ### Data provenance and privacy
 
-Phase 3.1 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
+Phase 4 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
 
 Collect the minimum necessary data. Exclude names, exact locations, free-text reports, access tokens, and contact details from general logs. Design redaction and review before sending any data to an AI provider.
 
@@ -158,4 +173,4 @@ Collect the minimum necessary data. Exclude names, exact locations, free-text re
 
 The planned deployment places static assets on **AWS Amplify** and exposes the API through **API Gateway** and **Lambda**. Decide how the hosted frontend routes API calls before deployment because Vite's development proxy is local. Use scoped execution roles for workloads. Keep `warmgrid` as a configurable local profile only.
 
-Plan **CloudWatch** metrics for latency, errors, conditional-write conflicts, and retries, with redacted logs and defined retention. Review regional service availability, solver packaging, authorization, cost limits, and rollback procedures before provisioning. The tested Linux dependencies exceed the Lambda zip size limit. See the [container packaging check](allocation-engine.md#lambda-compatibility) and [Lambda Python 3.12 x86-64 and Amazon ECR plan](../infrastructure/README.md). Cloud deployment requires a separate request.
+Plan **CloudWatch** metrics for latency, errors, conditional-write conflicts, and retries, with redacted logs and defined retention. Review regional service availability, solver packaging, authorization, cost limits, and rollback procedures before provisioning. Recheck LangGraph and native dependencies on the target image and include the priority rules JSON. The previously tested Linux dependencies exceed the Lambda zip size limit. See the [container packaging check](allocation-engine.md#lambda-compatibility) and [Lambda Python 3.12 x86-64 and Amazon ECR plan](../infrastructure/README.md). Cloud deployment requires a separate request.

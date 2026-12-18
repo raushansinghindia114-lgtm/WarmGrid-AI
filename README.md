@@ -2,7 +2,7 @@
 
 WarmGrid AI is a hackathon prototype for coordinating cold-wave assistance and shelter resources. The goal is to connect citizens who notice someone in need, volunteers who can respond, and NGO administrators who manage available space.
 
-**Phase 3.1 is a local simulation.** The React landing page checks liveness. FastAPI supports shelter inventory, request review, volunteers, shared allocation proposals and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
+**Phase 4 is a local simulation.** The React landing page checks liveness. FastAPI supports shelter inventory, request review, volunteers, shared allocation proposals and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
 
 ## What runs today
 
@@ -124,6 +124,17 @@ With both servers running, open another terminal at the repository root.
 
 This script checks the API directly, the same endpoint through Vite, and the HTML title. The expected response to `GET /health` is HTTP 200 with `{"status":"ok"}`. The response contains no configuration or credentials. To check manually, open [the direct endpoint](http://127.0.0.1:8000/health) and [the proxy endpoint](http://127.0.0.1:5173/health).
 
+## Assisted reporting
+
+The backend accepts English, Hindi and Hinglish reports. Use synthetic examples only. `AI_MODE=manual` and `WEATHER_MODE=off` are the defaults. Install the updated backend dependencies and restart the API. No database migration is needed from 3.1. The three built-in demonstrations always use isolated fixtures.
+
+```powershell
+$api = 'http://127.0.0.1:8000/api/v1'
+Invoke-RestMethod "$api/demo/analyze-report" -Method Post -ContentType 'application/json' -Body '{"scenario":"A"}'
+```
+
+Try B for Hindi or C for a missing group size. See the [workflow and API examples](docs/ai-workflow.md) for corrections, approval, opt-in weather and Bedrock configuration. The [evaluation guide](docs/ai-evaluation.md) explains the 30 synthetic annotations, metrics and explicit paid verification commands. **Priority scores are illustrative hackathon heuristics without medical validation.** The server creates a reviewed simulation request only after confirmation. Allocation preview and reservation approval remain separate.
+
 ## Allocation engine and shared proposals
 
 Preview stores only the proposed request and shelter IDs, their revisions, the proposal ID, strategy, timestamps and status. It leaves requests, allocations and bed counts unchanged. Previews expire after ten minutes by default. Confirmation checks the deadline even if DynamoDB still has the row. A missing, expired or stale proposal returns HTTP 409. Generate a new preview and review it again.
@@ -169,6 +180,12 @@ Open [Swagger UI](http://127.0.0.1:8000/docs) for input schemas and interactive 
 | `/allocations/{id}` | GET | Retrieve one allocation |
 | `/allocations/metrics` | GET | Active reservations and distance metrics |
 | `/benchmarks/run` | POST | Isolated side-by-side demo or small local benchmark |
+| `/ai/analyze-report` | POST | Analyze text or corrected facts |
+| `/ai/confirm-report` | POST | Atomically save a reviewed request and retry receipt |
+| `/weather` | GET | Weather for confirmed coordinates |
+| `/priority/assess` | POST | Score structured facts |
+| `/ai/status`, `/ai/metrics` | GET | Configuration and process counters |
+| `/demo/analyze-report` | POST | Isolated scenarios A, B and C |
 | `/dashboard/summary` | GET | Count requests, shelter places, volunteers and outstanding allocation recommendations |
 | `/health` | GET | Process liveness |
 
@@ -222,4 +239,8 @@ Pytest uses Moto for isolated DynamoDB CRUD, indexing, pagination, concurrency a
 
 ## Scope and next steps
 
-See [architecture](docs/architecture.md) for the schema and approval boundaries. The [deployment plan](infrastructure/README.md) describes Python 3.12 x86-64 Lambda containers and Amazon ECR. Read [AGENTS.md](AGENTS.md) before contributing. AI agents, maps, weather, real-world assistance and AWS deployment remain outside Phase 3.1.
+See [architecture](docs/architecture.md) for the schema and approval boundaries. The [deployment plan](infrastructure/README.md) describes Python 3.12 x86-64 Lambda containers and Amazon ECR. Read [AGENTS.md](AGENTS.md) before contributing. The reporting frontend, maps, real-world assistance and AWS deployment remain outside Phase 4.
+
+### AWS Winter Hacks 2026 disclosure
+
+ChatGPT and OpenAI Codex assisted development with architecture, code, tests, synthetic examples and documentation. The application uses Amazon Bedrock for optional live extraction. It makes no runtime calls to OpenAI.

@@ -6,3 +6,5 @@ boto3>=1.36,<2
 beautifulsoup4>=4.13,<5
 requests>=2.32.4,<3
 ortools==9.15.6755
+langgraph>=1.0.10,<2
+langsmith>=0.4,<1

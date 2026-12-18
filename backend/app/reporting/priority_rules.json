@@ -1,0 +1,12 @@
+{
+  "version": "demo-1",
+  "weights": {
+    "children": 2, "elderly": 2, "accessibility": 2, "cold": 2,
+    "no_shelter": 2, "shelter_requested": 2, "no_blankets": 1, "no_warm_clothing": 1,
+    "prolonged_wait": 1, "cold_weather": 2
+  },
+  "waiting_minutes": 60,
+  "cold_threshold_c": 8,
+  "high": 4,
+  "critical": 7
+}

@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,6 +16,13 @@ class Settings(BaseSettings):
     warmgrid_env: Literal["development", "test", "production"] = "development"
     aws_profile: str = Field(default="warmgrid", min_length=1)
     aws_region: str = Field(default="us-east-1", min_length=1)
+    ai_mode: Literal["manual", "mock", "live"] = "manual"
+    bedrock_model_id: str = Field(default="us.amazon.nova-micro-v1:0", min_length=1, max_length=512)
+    bedrock_api_secret: SecretStr | None = Field(default=None, min_length=32)
+    bedrock_calls_per_minute: int = Field(default=3, ge=1, le=30)
+    weather_mode: Literal["off", "simulated", "live"] = "off"
+    weather_cache_seconds: int = Field(default=300, ge=0, le=900)
+    weather_max_age_seconds: int = Field(default=3600, ge=900, le=7200)
     max_distance_km: float = Field(default=50, gt=0, le=20016)
     max_age_hours: float = Field(default=24, gt=0, le=8760)
     proposal_ttl_seconds: int = Field(default=600, ge=1, le=3600)

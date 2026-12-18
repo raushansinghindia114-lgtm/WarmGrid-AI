@@ -17,6 +17,13 @@ async def test_health_and_openapi(client):
         if path.startswith("/api/v1/")
     }
     assert operations == {
+        "ai/analyze-report": {"post"},
+        "ai/confirm-report": {"post"},
+        "ai/status": {"get"},
+        "ai/metrics": {"get"},
+        "demo/analyze-report": {"post"},
+        "weather": {"get"},
+        "priority/assess": {"post"},
         "health": {"get"},
         "dashboard/summary": {"get"},
         "allocations": {"get"},

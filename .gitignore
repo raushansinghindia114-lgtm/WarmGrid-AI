@@ -42,3 +42,4 @@ Thumbs.db
 # Keep local datasets out of source control
 data/*
 !data/README.md
+!data/synthetic_reports.jsonl
