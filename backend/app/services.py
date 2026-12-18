@@ -64,9 +64,9 @@ def change_status(
         if change.status == State.CANCELLED:
             raise DomainError("use_cancellation", "Cancel through the reservation endpoint.")
         if change.status == State.COMPLETED:
-            changes, events, _ = release(store, request.allocation_id, complete=True)
-            store.commit(changes, events, [])
-            return changes[0][0]
+            batch = release(store, request.allocation_id, complete=True)
+            store.commit(batch.changes, batch.creates, [])
+            return batch.changes[0][0]
 
     if change.status == State.ALLOCATED:
         # Backward-compatible review of Phase 2 hand-authored recommendations.

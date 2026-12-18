@@ -33,11 +33,16 @@ async def preview(client):
     return {**APPROVAL, "proposal_id": response.json()["proposal_id"]}
 
 
-async def test_preview_no_writes_and_invalid_inputs(client, store, shelter_data):
+async def test_preview_only_writes_metadata_and_invalid_inputs_do_not_mutate(
+    client, store, shelter_data
+):
     _, requests = arrange(store, shelter_data)
     before = store.table.scan()["Items"]
     body = await preview(client)
-    assert before == store.table.scan()["Items"]
+    after = store.table.scan()["Items"]
+    assert before == [row for row in after if row["kind"] != "Proposal"]
+    (proposal,) = [row for row in after if row["kind"] == "Proposal"]
+    assert proposal["id"] == body["proposal_id"] and proposal["status"] == "PENDING"
     assert (await client.post("allocations/confirm", json=body)).status_code == 422
     for change in [
         {"human_approved": False},
@@ -49,7 +54,7 @@ async def test_preview_no_writes_and_invalid_inputs(client, store, shelter_data)
     ]:
         response = await client.post("allocations/confirm", headers=KEY, json=body | change)
         assert response.status_code == 422
-    assert before == store.table.scan()["Items"]
+    assert after == store.table.scan()["Items"]
 
 
 @pytest.mark.parametrize("strategy", ["greedy", "optimized"])
@@ -110,7 +115,7 @@ async def test_stale_entire_batch_rolls_back(mutation, store, client, shelter_da
     if mutation == "request":
         await client.patch(f"requests/{rows[-1].id}/status", json={"status": "UNALLOCATED"})
     if mutation == "timeout":
-        monkeypatch.setattr("app.proposals.now", lambda: now() + timedelta(days=2))
+        monkeypatch.setattr("app.proposal_repository.now", lambda: now() + timedelta(days=2))
     if mutation == "deleted":
         store.requests.delete(rows[-1].id, store.requests.read(rows[-1].id)[1])
     response = await client.post("allocations/confirm", headers=KEY, json=body)
@@ -170,6 +175,20 @@ async def test_selection_limit_and_single_atomic_batch(client, store, shelter_da
     assert len(response.json()["allocations"]) == 20
     assert store.shelters.read(shelter.id)[0].available_capacity == 1
     assert store.requests.read(requests[-1].id)[0].status == "REVIEWED"
+    remaining = store.proposals.get(UUID(body["proposal_id"]))
+    assert remaining.status == "PARTIALLY_CONFIRMED"
+    assert [pair.request_id for pair in remaining.pairs] == [requests[-1].id]
+    # A different key cannot replay the consumed subset, silently approve the
+    # remainder, or reuse the original shelter revision after capacity changed.
+    for ids in (body["request_ids"], None, [str(requests[-1].id)]):
+        conflict = await client.post(
+            "allocations/confirm",
+            headers={"Idempotency-Key": "new"},
+            json=body | {"request_ids": ids},
+        )
+        assert conflict.status_code == 409
+    assert store.proposals.get(remaining.id) == remaining
+    assert store.shelters.read(shelter.id)[0].available_capacity == 1
 
 
 async def test_cancellation_preserves_closed_status(client, store, shelter_data):

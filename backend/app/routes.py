@@ -25,7 +25,7 @@ from .models import (
     Volunteer,
     VolunteerPatch,
 )
-from .proposals import Preview, PreviewInput, Proposals
+from .proposals import Preview, PreviewInput, preview
 from .repository import Store
 from .reservations import Approval, Confirmation, Outcome, cancel, confirm
 from .scenarios import Comparison, Scenario, compare
@@ -171,7 +171,6 @@ def summary(db: Database) -> Dashboard:
     return services.dashboard(db)
 
 
-proposals = Proposals()
 benchmark_slot = BoundedSemaphore(1)
 IdempotencyKey = Annotated[
     str, Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
@@ -180,16 +179,20 @@ IdempotencyKey = Annotated[
 
 @router.post("/allocations/preview", tags=["Allocations"])
 def preview_allocations(body: PreviewInput, db: Database, request: Request) -> Preview:
-    """Plan whole-group placements for reviewed requests without any persistent writes."""
-    return proposals.preview(db, body, request.app.state.settings)
+    """Store a short-lived proposal without changing inventory or reserving beds."""
+    return preview(db, body, request.app.state.settings)
 
 
 @router.post("/allocations/confirm", tags=["Allocations"])
 def confirm_allocations(
     body: Confirmation, db: Database, key: IdempotencyKey, request: Request
 ) -> Outcome:
-    """Confirm up to 20 proposed placements atomically. Retry with the same key and body."""
-    return confirm(db, proposals, body, key, request.app.state.settings)
+    """Confirm up to 20 placements atomically. Retry with the same key and body.
+
+    Specify outstanding request IDs after partial approval. Preview again on expiry
+    or changed inventory.
+    """
+    return confirm(db, body, key, request.app.state.settings)
 
 
 @router.post("/allocations/{id}/cancel", tags=["Allocations"])

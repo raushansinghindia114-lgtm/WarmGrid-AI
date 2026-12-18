@@ -1,6 +1,7 @@
 """Authoritative approval, release and durable idempotency for the local simulation."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -23,7 +24,7 @@ from .models import (
     ShelterStatus,
     now,
 )
-from .proposals import Proposals
+from .proposal_repository import Snapshot
 from .repository import Repository, Store
 
 
@@ -53,7 +54,17 @@ class Receipt(Record):
     result: Outcome
 
 
-def once(store: Store, action: str, key: str, body: Approval, operation: Callable) -> Outcome:
+@dataclass
+class ReservationBatch:
+    changes: list[tuple[Record, str]]
+    creates: list[Record]
+    allocations: list[Allocation]
+    snapshot: Snapshot | None = None
+
+
+def once(
+    store: Store, action: str, key: str, body: Approval, operation: Callable[[], ReservationBatch]
+) -> Outcome:
     """A receipt shares the atomic write with the operation it describes."""
     receipt_id = uuid5(NAMESPACE_URL, f"warmgrid/{body.reviewer_id}/{key}")
     fingerprint = sha256((action + body.model_dump_json()).encode()).hexdigest()
@@ -74,10 +85,13 @@ def once(store: Store, action: str, key: str, body: Approval, operation: Callabl
     if prior:
         return prior
     try:
-        changes, creates, allocations = operation()
-        result = Outcome(allocations=allocations)
-        creates.append(Receipt(id=receipt_id, fingerprint=fingerprint, result=result))
-        store.commit(changes, creates, [])
+        batch = operation()
+        result = Outcome(allocations=batch.allocations)
+        batch.creates.append(Receipt(id=receipt_id, fingerprint=fingerprint, result=result))
+        proposal = None
+        if batch.snapshot is not None:
+            proposal = (batch.snapshot, {a.request_id for a in batch.allocations})
+        store.commit(batch.changes, batch.creates, [], proposal)
         return result
     except DomainError as exc:
         # A concurrent identical call may have committed between read and write.
@@ -146,12 +160,17 @@ def reserve(
     return updated, allocation, event
 
 
-def confirm(
-    store: Store, proposals: Proposals, body: Confirmation, key: str, settings: Settings
-) -> Outcome:
+def confirm(store: Store, body: Confirmation, key: str, settings: Settings) -> Outcome:
     def prepare():
-        snapshot = proposals.get(body.proposal_id)
+        snapshot = store.proposals.get(body.proposal_id)
         ids = set(body.request_ids or [])
+        # An implicit "all" must never silently approve a smaller batch.
+        if snapshot.status == "PARTIALLY_CONFIRMED" and (
+            not ids or not ids.issubset(p.request_id for p in snapshot.pairs)
+        ):
+            raise DomainError(
+                "stale_proposal", "Select only outstanding requests or preview again."
+            )
         pairs = [p for p in snapshot.pairs if not ids or p.request_id in ids]
         if not 1 <= len(pairs) <= 20 or body.request_ids and len(pairs) != len(body.request_ids):
             raise DomainError(
@@ -186,21 +205,19 @@ def confirm(
             creates.extend([allocation, event])
             allocations.append(allocation)
         changes.extend(inventory.values())
-        if snapshot.expires_at <= now():
-            raise DomainError("stale_proposal", "Preview again before confirming.")
-        return changes, creates, allocations
+        return ReservationBatch(changes, creates, allocations, snapshot)
 
     return once(store, "confirm", key, body, prepare)
 
 
-def read_current(repo: Repository, id: UUID, revision: str):
+def read_current(repo: Repository, id: UUID, revision: UUID):
     try:
         record, current = repo.read(id)
     except DomainError as exc:
         if exc.status != 404:
             raise
     else:
-        if current == revision:
+        if current == str(revision):
             return record, current
     raise DomainError("stale_proposal", "Resources changed. Preview again.")
 
@@ -239,7 +256,7 @@ def release(
             "reviewer_id": str(reviewer_id) if reviewer_id else None,
         },
     )
-    return [(request, rv), (allocation, av), (shelter, sv)], [event], [allocation]
+    return ReservationBatch([(request, rv), (allocation, av), (shelter, sv)], [event], [allocation])
 
 
 def cancel(store: Store, id: UUID, body: Approval, key: str) -> Outcome:

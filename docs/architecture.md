@@ -1,6 +1,6 @@
 # WarmGrid AI architecture
 
-## Phase 3 local runtime
+## Phase 3.1 local runtime
 
 The React page still renders without the backend. FastAPI additionally exposes versioned simulation endpoints backed by DynamoDB Local. Only the separate report importer contacts DUSIB. No cloud resources are required.
 
@@ -39,13 +39,14 @@ flowchart LR
 | `AWS_PROFILE` | `warmgrid` | Local SDK profile or an empty in-memory profile of that name |
 | `AWS_REGION` | `us-east-1` | Region selected for boto3 |
 | `DYNAMODB_ENDPOINT_URL` | `http://127.0.0.1:8001` | Only loopback HTTP endpoints are accepted |
-| `DYNAMODB_TABLE` | `warmgrid-local` | Table shared by domain records and retry receipts |
+| `DYNAMODB_TABLE` | `warmgrid-local` | Table shared by domain records, proposals and retry receipts |
+| `PROPOSAL_TTL_SECONDS` | `600` | Preview lifetime in seconds, from 1 to 3,600 |
 
 Loading FastAPI creates no tables or clients. The data routes use a request-scoped boto3 resource with bounded timeouts, no proxy, an explicit local endpoint and randomly generated local signing values. Configured AWS credentials are never used to sign emulator requests. The Docker image is pinned by digest. Its shared local database uses a named volume and a loopback-only port.
 
 ## Local data model
 
-The CLI verifies or creates a single table. Every record uses string keys `kind` and `id`. The latter is a canonical UUID. `payload` is the model's JSON representation including the source label. This preserves timestamps and numeric values through Pydantic without relying on boto3 float serialization. The private `revision` is a fresh UUID after every write.
+The CLI verifies or creates a single table. Every record uses string keys `kind` and `id`. The latter is a canonical UUID. For domain records and receipts, `payload` is the model's JSON representation including the source label. This preserves timestamps and numeric values through Pydantic without relying on boto3 float serialization. The private `revision` is a fresh UUID after every write.
 
 | Partition key `kind` | Sort key | `by_state` index partition `bucket` |
 | --- | --- | --- |
@@ -55,10 +56,15 @@ The CLI verifies or creates a single table. Every record uses string keys `kind`
 | Allocation | Recommendation UUID | `Allocation#<status>` |
 | AuditEvent | Event UUID | Omitted from the index |
 | Receipt | UUID derived from simulated reviewer and key | Omitted from the index |
+| Proposal | Proposal UUID | Omitted from the index |
+
+Proposal rows have their own compact format. The sort key `id` holds the API's `proposal_id`. Other attributes are `strategy`, UTC `created_at`, numeric `expires_at`, `status` and `pairs`. Each entry in the JSON string `pairs` contains only request and shelter UUIDs and their two observed revision UUIDs. No location, description, capacity, solver output or reviewer identity is copied. The repository bounds proposals at 1,000 assignments and the encoded field at 320 KiB, leaving space for the fixed fields and names within the [DynamoDB item size limit](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Constraints.html).
+
+The initialization CLI enables [DynamoDB TTL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html) on `expires_at` in Unix seconds. It refuses a conflicting TTL policy. Only proposals carry this attribute. Deletion is asynchronous, so the application rejects expired proposals on read and checks the deadline again when constructing the transaction. Expiry never releases beds or removes a receipt.
 
 The global secondary index sorts by `id` and projects all fields. Base reads use strong consistency. Indexed results may lag recent writes. Queries resume after the previous page's final UUID, and the repository reads one extra matching item to determine whether a cursor is needed. It filters priority and recommendation references while traversing paginated results. Keep filters unchanged between pages. The sort order is UUID order, independent of creation time.
 
-The dashboard aggregates paginated base queries for the small demo inventory. Total capacity includes closed shelters. Available capacity includes only open shelters. Volunteer availability in the summary also requires spare workload. Recommendations count only unapproved proposals. These reads do not form an atomic snapshot. The small number of partition keys, application-side secondary filters and full inventory aggregation need a scale review before production.
+The dashboard aggregates paginated base queries for the small demo inventory. Total capacity includes closed shelters. Available capacity includes only open shelters. Volunteer availability in the summary also requires spare workload. Recommendations count only RECOMMENDED allocations. Preview metadata stays outside dashboard counts. These reads do not form an atomic snapshot. The small number of partition keys, application-side secondary filters and full inventory aggregation need a scale review before production.
 
 ## Request lifecycle and consistency
 
@@ -79,15 +85,16 @@ See [the allocation guide](allocation-engine.md) for objective ordering, the bas
 
 - `eligibility.py` validates mandatory features, geography, group size and observation age at preview and confirmation. A group's explicit requirements determine eligibility.
 - `engine.py` builds one eligible graph and compares the priority-aware nearest baseline with CP-SAT. No solver or benchmark can write application data. `scenarios.py` supplies the isolated synthetic inputs.
-- `proposals.py` records bounded, expiring pairs of identifiers and revisions in process memory. A client can select a subset of a proposal. It cannot choose the placement, quantity or distance. Restarting the API expires unconfirmed proposals.
-- `reservations.py` rereads the authoritative data and commits the entire selected batch, capped at 20 groups. Each request and shelter revision must still match. Inventory tracks both free and reserved beds. A receipt, allocations and audit entries are created in the same transaction. A failed precondition leaves all selected records untouched.
+- `proposals.py` returns the plan and saves a PENDING proposal through `proposal_repository.py`. This is the only write during preview. Any worker sharing the table can read it consistently, including after restart. Clients can select proposed requests. They cannot override placements, quantities or distances.
+- Confirmation conditionally replaces the proposal in the reservation transaction. The condition matches its status, original remaining pairs and deadline, and requires that deadline to exceed the application check time. Removing the selected pairs changes the status to PARTIALLY_CONFIRMED or CONFIRMED. Comparing the pairs protects even disjoint concurrent approvals with the same starting status. A removed proposal cannot be recreated by the transaction.
+- `reservations.py` rereads the authoritative data and commits the entire selected batch, capped at 20 groups. Each request and shelter revision must still match. Inventory tracks both free and reserved beds. A receipt, allocations and audit entries are created in the same transaction. A failed precondition leaves all selected records untouched. The reviewer-scoped receipt is checked before reading the proposal, so an identical successful retry works after TTL cleanup.
 - Cancellation and completion release the recorded bed count once. Active reservations cannot be cancelled through a generic status update. A lost HTTP response is recoverable by replaying the original idempotency key and body. No authentication, live dispatch or volunteer routing is implemented.
 
 Creates require an absent key. Retrying a POST with the same UUID returns 409. PATCH merges permitted changes, validates the resulting record, and compares the revision read by that operation before writing. It detects races during the read/write cycle. Client-side stale edits submitted later still need a future version precondition. Duplicate seeding skips existing keys. A zero-availability open shelter becomes full, and adding places to a full shelter reopens it unless explicitly closed.
 
 ## API and trust boundaries
 
-`routes.py` defines the HTTP contracts, `services.py` handles state and summaries, and `repository.py` owns DynamoDB reads and writes. The [API reference](../README.md#local-api) lists all methods. HTTP errors have a stable code, message and field list. SDK failures produce a sanitized 503. Structured application logs include method, route template, latency and status. Use `--no-access-log` on Uvicorn to suppress its independent raw URL log.
+`routes.py` defines the HTTP contracts. `services.py` handles state and summaries. `repository.py` and `proposal_repository.py` own DynamoDB reads and writes. The [API reference](../README.md#local-api) lists all methods. HTTP errors have a stable code, message and field list. SDK failures produce a sanitized 503. Structured application logs include method, route template, latency and status. Use `--no-access-log` on Uvicorn to suppress its independent raw URL log.
 
 The [report importer](../scripts/import_dusib.py) preserves historical observations from the [DUSIB report](https://delhishelterboard.in/occupancy-report/). It reads only the public location link in each shelter row. It validates date and shift headers, records missing values as null and replaces the ignored JSON output only after parsing succeeds. See [data provenance](../data/README.md). Simulation records never receive official labels.
 
@@ -139,11 +146,11 @@ Maintain these guarantees when moving beyond simulation. Only previews expire in
 - **Idempotency.** Scope a caller's operation key to the actor and action. A matching retry returns the prior outcome. Reusing a key for different input must fail.
 - **Expiry and cancellation.** Release capacity exactly once. Test concurrent approval, cancellation, expiration, and retries after a lost response.
 
-The DynamoDB Local suite synchronizes competing writes for one remaining bed, duplicate approvals, identical retries and concurrent releases. The default Pytest suite uses Moto for isolation.
+The DynamoDB Local suite synchronizes competing writes for one remaining bed, duplicate approvals, disjoint subsets, identical retries and concurrent releases. It tests cleanup during confirmation and runs preview, approval and replay in separate Python processes. The default Pytest suite uses Moto for isolation.
 
 ### Data provenance and privacy
 
-Phase 3 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
+Phase 3.1 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
 
 Collect the minimum necessary data. Exclude names, exact locations, free-text reports, access tokens, and contact details from general logs. Design redaction and review before sending any data to an AI provider.
 
@@ -151,4 +158,4 @@ Collect the minimum necessary data. Exclude names, exact locations, free-text re
 
 The planned deployment places static assets on **AWS Amplify** and exposes the API through **API Gateway** and **Lambda**. Decide how the hosted frontend routes API calls before deployment because Vite's development proxy is local. Use scoped execution roles for workloads. Keep `warmgrid` as a configurable local profile only.
 
-Plan **CloudWatch** metrics for latency, errors, conditional-write conflicts, and retries, with redacted logs and defined retention. Review regional service availability, solver packaging, authorization, cost limits, and rollback procedures before provisioning. The tested Linux dependencies exceed the Lambda zip size limit. See the [container packaging check](allocation-engine.md#lambda-compatibility). Cloud deployment requires a separate request.
+Plan **CloudWatch** metrics for latency, errors, conditional-write conflicts, and retries, with redacted logs and defined retention. Review regional service availability, solver packaging, authorization, cost limits, and rollback procedures before provisioning. The tested Linux dependencies exceed the Lambda zip size limit. See the [container packaging check](allocation-engine.md#lambda-compatibility) and [Lambda Python 3.12 x86-64 and Amazon ECR plan](../infrastructure/README.md). Cloud deployment requires a separate request.

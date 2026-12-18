@@ -21,6 +21,7 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
+type Strategy = Literal["greedy", "optimized"]
 Timestamp = Annotated[AwareDatetime, AfterValidator(lambda d: d.astimezone(UTC))]
 Latitude = Annotated[float, Field(ge=-90, le=90, strict=True)]
 Longitude = Annotated[float, Field(ge=-180, le=180, strict=True)]

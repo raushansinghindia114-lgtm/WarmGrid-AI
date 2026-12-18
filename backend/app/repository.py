@@ -17,6 +17,7 @@ from .models import (
     Shelter,
     Volunteer,
 )
+from .proposal_repository import ProposalRepository, Snapshot
 
 
 def item_for(record: Record) -> dict:
@@ -137,6 +138,7 @@ class Store:
         self.volunteers = Repository(table, Volunteer)
         self.allocations = Repository(table, Allocation)
         self.events = Repository(table, AuditEvent)
+        self.proposals = ProposalRepository(table)
 
     def transition(
         self, updates: list[tuple[Record, str]], event: AuditEvent, checks: list[tuple[Record, str]]
@@ -149,6 +151,7 @@ class Store:
         updates: list[tuple[Record, str]],
         creates: list[Record],
         checks: list[tuple[Record, str]],
+        proposal: tuple[Snapshot, set[UUID]] | None = None,
     ) -> None:
         """Check versions and absent keys inside the same atomic transaction."""
         operations = []
@@ -179,6 +182,17 @@ class Store:
                         "TableName": self.table.name,
                         "Item": item_for(record),
                         **transaction_condition(Attr("id").not_exists()),
+                    }
+                }
+            )
+        if proposal is not None:
+            item, condition = self.proposals.consumption(*proposal)
+            operations.append(
+                {
+                    "Put": {
+                        "TableName": self.table.name,
+                        "Item": item,
+                        **transaction_condition(condition),
                     }
                 }
             )

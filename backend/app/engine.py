@@ -10,9 +10,8 @@ from ortools.sat.python import cp_model
 
 from .config import Settings
 from .eligibility import Reason, check_pair, request_reason
-from .models import AssistanceRequest, Model, Priority, Shelter, now
+from .models import AssistanceRequest, Model, Priority, Shelter, Strategy, now
 
-type Strategy = Literal["greedy", "optimized"]
 type Choices = dict[int, int]
 URGENT = {Priority.HIGH, Priority.CRITICAL}
 PRIORITIES = {p: i for i, p in enumerate(reversed(list(Priority)))}

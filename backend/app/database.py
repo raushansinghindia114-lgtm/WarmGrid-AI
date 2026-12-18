@@ -73,3 +73,18 @@ def initialize(table) -> None:
         or state.get("Projection", {}).get("ProjectionType") != "ALL"
     ):
         raise RuntimeError("Incompatible WarmGrid schema. Select a new DYNAMODB_TABLE.")
+    ensure_proposal_ttl(table)
+
+
+def ensure_proposal_ttl(table) -> None:
+    """Enable TTL on fresh and existing tables without changing another TTL policy."""
+    client = table.meta.client
+    description = client.describe_time_to_live(TableName=table.name)["TimeToLiveDescription"]
+    status = description["TimeToLiveStatus"]
+    if status == "DISABLED":
+        client.update_time_to_live(
+            TableName=table.name,
+            TimeToLiveSpecification={"AttributeName": "expires_at", "Enabled": True},
+        )
+    elif status not in {"ENABLED", "ENABLING"} or description.get("AttributeName") != "expires_at":
+        raise RuntimeError("Incompatible DynamoDB TTL configuration. Expected expires_at.")

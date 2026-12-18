@@ -1,6 +1,6 @@
 # WarmGrid AI contributor guide
 
-This file applies to the entire repository. The current milestone is **Phase 3, intelligent shelter allocation**. Stop after Phase 3 until the owner requests another phase. See [README.md](README.md) for commands and [docs/architecture.md](docs/architecture.md) for boundaries.
+This file applies to the entire repository. The current milestone is **Phase 3.1, shared allocation proposals**. Stop after Phase 3.1 until the owner requests another phase. See [README.md](README.md) for commands and [docs/architecture.md](docs/architecture.md) for boundaries.
 
 ## Product requirements
 
@@ -29,13 +29,14 @@ The current user interface must identify the prototype and avoid implying that r
 - Default local AWS settings are `AWS_PROFILE=warmgrid` and `AWS_REGION=us-east-1`. Allow environment overrides. Local development and tests require no AWS account. Future deployed workloads must use least-privilege roles.
 - Minimize sensitive data, redact logs and model inputs, and require server-side authorization for every protected action in later phases. Treat model output as untrusted.
 - Only deterministic, versioned rules and OR-Tools may produce allocation proposals. Define a stable tie-breaker. Bedrock and LangGraph may support explanation or summarization only. Require explicit authorized human approval for real assignments.
-- Before implementing reservations, define conditional capacity checks, atomic writes, idempotency keys, expiry handling, and audit records. Test races, retries, and stale approvals before enabling writes.
+- Preview may write only bounded proposal metadata to the shared table. Check expiry in the application even while DynamoDB TTL cleanup is pending. Keep proposal consumption, conditional reservation writes, audit records and idempotency receipts atomic. Test races, restarts, retries and stale approvals.
 
 ## Milestones
 
 1. **Complete** — repository, documentation, typed configuration, liveness, static landing page, and local verification.
 2. **Complete** — local persistence, data contracts, REST APIs, public occupancy normalization, simulated workflows and approval records.
-3. **Current** — deterministic planning, simulated human review, transactional reservations and benchmarks.
+3. **Complete** — deterministic planning, simulated human review, transactional reservations and benchmarks.
+   - **3.1 Current** — shared DynamoDB proposals, expiry checks, cross-process confirmation and deployment planning only.
 4. **Proposed** — optional weather, mapping, and AI assistance with explicit failure modes.
 5. **Proposed** — security and cost review, deployment and monitoring only with separate authorization.
 
