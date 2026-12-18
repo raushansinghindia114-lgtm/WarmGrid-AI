@@ -20,6 +20,12 @@ async def test_health_and_openapi(client):
         "health": {"get"},
         "dashboard/summary": {"get"},
         "allocations": {"get"},
+        "allocations/preview": {"post"},
+        "allocations/confirm": {"post"},
+        "allocations/{id}/cancel": {"post"},
+        "allocations/{id}": {"get"},
+        "allocations/metrics": {"get"},
+        "benchmarks/run": {"post"},
         "shelters": {"get", "post"},
         "shelters/{id}": {"get", "patch"},
         "requests": {"get", "post"},
@@ -126,9 +132,12 @@ async def test_approval_and_completion(client, store, position, shelter_data):
     assert (await client.patch(url, json=body)).status_code == 409
     result = await client.get(f"allocations?status=APPROVED&request_id={req.id}")
     assert result.json()["items"][0]["id"] == str(proposal.id)
-    assert store.shelters.read(shelter.id)[0].available_capacity == 2
+    # Phase 3 requires the old recommendation route to reserve beds as well.
+    assert store.shelters.read(shelter.id)[0].available_capacity == 0
+    assert store.shelters.read(shelter.id)[0].reserved_capacity == 2
     for status in ["IN_PROGRESS", "COMPLETED"]:
         assert (await client.patch(url, json={"status": status})).status_code == 200
+    assert store.shelters.read(shelter.id)[0].available_capacity == 2
     assert (await client.patch(url, json={"status": "CANCELLED"})).status_code == 409
     assert len(list(store.events.records())) == 3
 

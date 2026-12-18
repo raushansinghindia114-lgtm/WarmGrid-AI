@@ -15,8 +15,8 @@ from .routes import ErrorDetail, ErrorResponse, health, router
 
 app = FastAPI(
     title="WarmGrid AI",
-    version="0.2.0",
-    description="Local simulation only. No real reports, reservations or dispatch. "
+    version="0.3.0",
+    description="Local simulation only. No live assistance or dispatch. "
     "Use next_cursor as cursor to continue a filtered list.",
 )
 app.state.settings = Settings()

@@ -57,11 +57,15 @@ class AllocationStatus(StrEnum):
     RECOMMENDED = "RECOMMENDED"
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
+    CANCELLED = "CANCELLED"
+    COMPLETED = "COMPLETED"
 
 
 class EventType(StrEnum):
     STATUS_CHANGED = "STATUS_CHANGED"
     ALLOCATION_APPROVED = "ALLOCATION_APPROVED"
+    ALLOCATION_CANCELLED = "ALLOCATION_CANCELLED"
+    ALLOCATION_COMPLETED = "ALLOCATION_COMPLETED"
 
 
 class Model(BaseModel):
@@ -83,6 +87,7 @@ class Shelter(Located):
     address: Annotated[str, Field(min_length=1, max_length=500)]
     total_capacity: Positive
     available_capacity: Count
+    reserved_capacity: Count = 0
     accessibility: Labels = Field(default_factory=list)
     facilities: Labels = Field(default_factory=list)
     status: ShelterStatus = ShelterStatus.OPEN
@@ -90,7 +95,7 @@ class Shelter(Located):
 
     @model_validator(mode="after")
     def validate_capacity(self) -> Self:
-        if self.available_capacity > self.total_capacity:
+        if self.available_capacity + self.reserved_capacity > self.total_capacity:
             raise ValueError("Available capacity exceeds total capacity")
         if self.status == ShelterStatus.FULL and self.available_capacity:
             raise ValueError("A full shelter must have zero available capacity")
@@ -103,6 +108,8 @@ class NewRequest(Located):
     description: Annotated[str, Field(min_length=1, max_length=2000)]
     people_count: Positive
     vulnerability_factors: Labels = Field(default_factory=list)
+    required_accessibility: Labels = Field(default_factory=list)
+    required_facilities: Labels = Field(default_factory=list)
     priority: Priority = Priority.MEDIUM
 
 
@@ -110,6 +117,7 @@ class AssistanceRequest(NewRequest):
     status: RequestStatus = RequestStatus.PENDING
     assigned_shelter_id: UUID | None = None
     assigned_volunteer_id: UUID | None = None
+    allocation_id: UUID | None = None
     created_at: Timestamp = Field(default_factory=now)
     updated_at: Timestamp = Field(default_factory=now)
 
@@ -117,16 +125,16 @@ class AssistanceRequest(NewRequest):
     def validate_request(self) -> Self:
         if self.updated_at < self.created_at:
             raise ValueError("Update precedes creation")
-        assigned = (self.assigned_shelter_id, self.assigned_volunteer_id)
-        if any(assigned) != all(assigned):
-            raise ValueError("Assignments require both a shelter and a volunteer")
+        assigned = self.assigned_shelter_id is not None
+        if assigned != bool(self.allocation_id or self.assigned_volunteer_id):
+            raise ValueError("A shelter requires a reservation or a legacy volunteer assignment")
         if self.status != RequestStatus.CANCELLED:
             needs_assignment = self.status in {
                 RequestStatus.ALLOCATED,
                 RequestStatus.IN_PROGRESS,
                 RequestStatus.COMPLETED,
             }
-            if needs_assignment != all(assigned):
+            if needs_assignment != assigned:
                 raise ValueError("Assignment does not match request status")
         return self
 
@@ -147,7 +155,9 @@ class Volunteer(Located):
 class Allocation(Record):
     request_id: UUID
     shelter_id: UUID
-    volunteer_id: UUID
+    volunteer_id: UUID | None = None
+    proposal_id: UUID | None = None
+    reserved_people: Count = 0
     distance_km: Annotated[float, Field(ge=0, strict=True)]
     status: AllocationStatus = AllocationStatus.RECOMMENDED
     created_at: Timestamp = Field(default_factory=now)

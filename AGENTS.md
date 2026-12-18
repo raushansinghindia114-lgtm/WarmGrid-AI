@@ -1,6 +1,6 @@
 # WarmGrid AI contributor guide
 
-This file applies to the entire repository. The current milestone is **Phase 2, local data and APIs**. Stop after Phase 2 until the owner requests another phase. See [README.md](README.md) for commands and [docs/architecture.md](docs/architecture.md) for boundaries.
+This file applies to the entire repository. The current milestone is **Phase 3, intelligent shelter allocation**. Stop after Phase 3 until the owner requests another phase. See [README.md](README.md) for commands and [docs/architecture.md](docs/architecture.md) for boundaries.
 
 ## Product requirements
 
@@ -13,7 +13,7 @@ The current user interface must identify the prototype and avoid implying that r
 - Keep `frontend/` a React, TypeScript, Vite, and Tailwind client. A single read-only health indicator uses the Vite proxy. Defer Leaflet and maps until a location workflow is authorized.
 - Keep `backend/` a Python 3.12 FastAPI application. Use Pydantic for settings and public contracts. Keep `GET /health` independent of network services. Reading configuration must have no side effects.
 - Reserve `infrastructure/` for a later approved deployment. Keep `scripts/` for local developer commands, `data/` for data provenance and ignored snapshots, and `docs/` for architecture and decisions.
-- Use boto3 with DynamoDB Local only. Keep DUSIB snapshots separate from simulated workflows. Defer AI agents, live weather, optimization, authentication and reservations. Do not deploy or create billable resources.
+- Use boto3 with DynamoDB Local only. Keep DUSIB snapshots separate from simulated workflows. Defer AI agents, live weather, authentication and real-world reservations. Do not deploy or create billable resources.
 
 ## Engineering conventions
 
@@ -34,11 +34,11 @@ The current user interface must identify the prototype and avoid implying that r
 ## Milestones
 
 1. **Complete** — repository, documentation, typed configuration, liveness, static landing page, and local verification.
-2. **Current** — local persistence, data contracts, REST APIs, public occupancy normalization, simulated workflows and approval records.
-3. **Proposed** — concurrency-safe reservations, deterministic planning and authenticated review.
+2. **Complete** — local persistence, data contracts, REST APIs, public occupancy normalization, simulated workflows and approval records.
+3. **Current** — deterministic planning, simulated human review, transactional reservations and benchmarks.
 4. **Proposed** — optional weather, mapping, and AI assistance with explicit failure modes.
 5. **Proposed** — security and cost review, deployment and monitoring only with separate authorization.
 
 ## Before finishing a change
 
-Run `.\.venv\Scripts\python.exe -m pytest backend` from the repository root. In `frontend/`, run `npm.cmd test` and `npm.cmd run build`. Start both servers and verify `scripts/smoke.ps1` for integration changes. Inspect `git status --short` for generated files and secrets. Report checks, failures, and any remaining limitations.
+Run `.\.venv\Scripts\python.exe -m pytest backend` from the repository root. In `frontend/`, run `npm.cmd test` and `npm.cmd run build`. Start both servers and verify `scripts/smoke.ps1` for integration changes. Inspect `git status --short` for generated files and secrets. For reservation changes also run the transaction races with `WARMGRID_TEST_LOCAL=1` against DynamoDB Local. Report checks, failures, and any remaining limitations.

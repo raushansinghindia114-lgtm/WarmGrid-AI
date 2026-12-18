@@ -1,6 +1,7 @@
 from collections import Counter
 from uuid import UUID
 
+from .config import Settings
 from .errors import DomainError
 from .models import (
     AllocationStatus,
@@ -18,6 +19,7 @@ from .models import (
 )
 from .models import RequestStatus as State
 from .repository import Store
+from .reservations import release, reserve
 
 TRANSITIONS = {
     State.PENDING: {State.REVIEWED, State.CANCELLED},
@@ -49,53 +51,55 @@ def available(volunteer: Volunteer) -> bool:
     return volunteer.availability and volunteer.active_assignments < volunteer.max_assignments
 
 
-def change_status(store: Store, id: UUID, change: StatusChange) -> AssistanceRequest:
+def change_status(
+    store: Store, id: UUID, change: StatusChange, settings: Settings
+) -> AssistanceRequest:
     request, revision = store.requests.read(id)
     if change.status not in TRANSITIONS[request.status]:
         raise DomainError(
             "invalid_transition", f"Cannot move from {request.status} to {change.status}."
         )
 
-    updates = []
-    checks = []
-    fields = request.model_dump()
+    if request.allocation_id:
+        if change.status == State.CANCELLED:
+            raise DomainError("use_cancellation", "Cancel through the reservation endpoint.")
+        if change.status == State.COMPLETED:
+            changes, events, _ = release(store, request.allocation_id, complete=True)
+            store.commit(changes, events, [])
+            return changes[0][0]
+
+    if change.status == State.ALLOCATED:
+        # Backward-compatible review of Phase 2 hand-authored recommendations.
+        proposal, version = store.allocations.read(change.allocation_id)
+        if (
+            proposal.request_id != id
+            or proposal.status != AllocationStatus.RECOMMENDED
+            or not proposal.volunteer_id
+            or any(
+                a.status == AllocationStatus.APPROVED
+                for a in store.allocations.records(request_id=id)
+            )
+        ):
+            raise DomainError("invalid_recommendation", "Invalid recommendation.")
+        shelter, sv = store.shelters.read(proposal.shelter_id)
+        volunteer, vv = store.volunteers.read(proposal.volunteer_id)
+        if not available(volunteer):
+            raise DomainError("unavailable", "Volunteer cannot accept this request.")
+        updated, proposal, event = reserve(request, shelter, settings, allocation=proposal)
+        store.transition(
+            [(updated, revision), (proposal, version), (shelter, sv)], event, [(volunteer, vv)]
+        )
+        return updated
+
     event = AuditEvent(
         entity_id=id,
         event_type=EventType.STATUS_CHANGED,
         metadata={"from": request.status.value, "to": change.status.value},
     )
-    if change.status == State.ALLOCATED:
-        proposal, version = store.allocations.read(change.allocation_id)
-        if proposal.request_id != id or proposal.status != AllocationStatus.RECOMMENDED:
-            raise DomainError(
-                "invalid_recommendation", "Recommendation is not valid for this request."
-            )
-        shelter, shelter_rev = store.shelters.read(proposal.shelter_id)
-        volunteer, volunteer_rev = store.volunteers.read(proposal.volunteer_id)
-        if (
-            shelter.status != ShelterStatus.OPEN
-            or shelter.available_capacity < request.people_count
-        ):
-            raise DomainError("capacity", "Shelter cannot accommodate this group.")
-        if not available(volunteer):
-            raise DomainError("unavailable", "Volunteer cannot accept this request.")
-        # Record human review only. There is no reservation or dispatch in this phase.
-        checks.extend([(shelter, shelter_rev), (volunteer, volunteer_rev)])
-        fields.update(assigned_shelter_id=shelter.id, assigned_volunteer_id=volunteer.id)
-        proposal.status = AllocationStatus.APPROVED
-        updates.append((proposal, version))
-        event.event_type = EventType.ALLOCATION_APPROVED
-        event.metadata["allocation_id"] = str(proposal.id)
-
     updated = AssistanceRequest.model_validate(
-        {
-            **fields,
-            "status": change.status,
-            "updated_at": event.timestamp,
-        }
+        {**request.model_dump(), "status": change.status, "updated_at": event.timestamp}
     )
-    updates.append((updated, revision))
-    store.transition(updates, event, checks)
+    store.transition([(updated, revision)], event, [])
     return updated
 
 

@@ -1,6 +1,6 @@
 # WarmGrid AI architecture
 
-## Phase 2 local runtime
+## Phase 3 local runtime
 
 The React page still renders without the backend. FastAPI additionally exposes versioned simulation endpoints backed by DynamoDB Local. Only the separate report importer contacts DUSIB. No cloud resources are required.
 
@@ -13,6 +13,9 @@ flowchart LR
     Settings --> API
     Client[API client or Swagger UI] -->|/api/v1| API
     API --> Services[Validation and lifecycle services]
+    Services --> Engine[Read-only eligibility and allocation engine]
+    Engine --> Greedy[Priority-aware nearest shelter]
+    Engine --> Solver[OR-Tools CP-SAT]
     Services --> Repo[Typed repositories]
     Repo -->|boto3| DB[(DynamoDB Local port 8001)]
     DUSIB[Public occupancy report] --> Import[Optional importer]
@@ -36,7 +39,7 @@ flowchart LR
 | `AWS_PROFILE` | `warmgrid` | Local SDK profile or an empty in-memory profile of that name |
 | `AWS_REGION` | `us-east-1` | Region selected for boto3 |
 | `DYNAMODB_ENDPOINT_URL` | `http://127.0.0.1:8001` | Only loopback HTTP endpoints are accepted |
-| `DYNAMODB_TABLE` | `warmgrid-local` | Table shared by the five entity types |
+| `DYNAMODB_TABLE` | `warmgrid-local` | Table shared by domain records and retry receipts |
 
 Loading FastAPI creates no tables or clients. The data routes use a request-scoped boto3 resource with bounded timeouts, no proxy, an explicit local endpoint and randomly generated local signing values. Configured AWS credentials are never used to sign emulator requests. The Docker image is pinned by digest. Its shared local database uses a named volume and a loopback-only port.
 
@@ -51,6 +54,7 @@ The CLI verifies or creates a single table. Every record uses string keys `kind`
 | Volunteer | Volunteer UUID | `Volunteer#True` or `Volunteer#False` |
 | Allocation | Recommendation UUID | `Allocation#<status>` |
 | AuditEvent | Event UUID | Omitted from the index |
+| Receipt | UUID derived from simulated reviewer and key | Omitted from the index |
 
 The global secondary index sorts by `id` and projects all fields. Base reads use strong consistency. Indexed results may lag recent writes. Queries resume after the previous page's final UUID, and the repository reads one extra matching item to determine whether a cursor is needed. It filters priority and recommendation references while traversing paginated results. Keep filters unchanged between pages. The sort order is UUID order, independent of creation time.
 
@@ -67,15 +71,23 @@ The dashboard aggregates paginated base queries for the small demo inventory. To
 | IN_PROGRESS | COMPLETED, CANCELLED |
 | COMPLETED, CANCELLED | None |
 
-New requests always start pending. A status update cannot directly supply assignment IDs. Moving to ALLOCATED requires explicit human approval of a matching RECOMMENDED record. The service checks group size against current open capacity and checks the volunteer's availability and assignment limit. One conditional transaction writes the request, its audit event and the approved recommendation, and checks both inventory revisions. Other transitions atomically update the request and append an audit event. Illegal or stale transitions produce a conflict. Cancelled records retain previous identifiers for history.
+New requests always start pending. A status update cannot directly supply assignment IDs. Only reviewed groups participate in planning. Legacy hand-authored recommendations still require a matching request, an available volunteer and an explicit approval. Their approval now performs a conditional bed reservation. New plans support a shelter reservation without volunteer selection.
 
-The approval flag is a simulated acknowledgement. There is no authentication, capacity hold, workload change, dispatch or optimization. Only hand-authored demo recommendations exist. Approval does not prevent two different requests from referring to the same places. No real-world use is supported.
+## Allocation boundary
+
+See [the allocation guide](allocation-engine.md) for objective ordering, the baseline, transaction semantics and measured comparisons.
+
+- `eligibility.py` validates mandatory features, geography, group size and observation age at preview and confirmation. A group's explicit requirements determine eligibility.
+- `engine.py` builds one eligible graph and compares the priority-aware nearest baseline with CP-SAT. No solver or benchmark can write application data. `scenarios.py` supplies the isolated synthetic inputs.
+- `proposals.py` records bounded, expiring pairs of identifiers and revisions in process memory. A client can select a subset of a proposal. It cannot choose the placement, quantity or distance. Restarting the API expires unconfirmed proposals.
+- `reservations.py` rereads the authoritative data and commits the entire selected batch, capped at 20 groups. Each request and shelter revision must still match. Inventory tracks both free and reserved beds. A receipt, allocations and audit entries are created in the same transaction. A failed precondition leaves all selected records untouched.
+- Cancellation and completion release the recorded bed count once. Active reservations cannot be cancelled through a generic status update. A lost HTTP response is recoverable by replaying the original idempotency key and body. No authentication, live dispatch or volunteer routing is implemented.
 
 Creates require an absent key. Retrying a POST with the same UUID returns 409. PATCH merges permitted changes, validates the resulting record, and compares the revision read by that operation before writing. It detects races during the read/write cycle. Client-side stale edits submitted later still need a future version precondition. Duplicate seeding skips existing keys. A zero-availability open shelter becomes full, and adding places to a full shelter reopens it unless explicitly closed.
 
 ## API and trust boundaries
 
-`routes.py` defines the HTTP contracts, `services.py` handles state and summaries, and `repository.py` owns DynamoDB reads and writes. The [API reference](../README.md#phase-2-api) lists all methods. HTTP errors have a stable code, message and field list. SDK failures produce a sanitized 503. Structured application logs include method, route template, latency and status. Use `--no-access-log` on Uvicorn to suppress its independent raw URL log.
+`routes.py` defines the HTTP contracts, `services.py` handles state and summaries, and `repository.py` owns DynamoDB reads and writes. The [API reference](../README.md#local-api) lists all methods. HTTP errors have a stable code, message and field list. SDK failures produce a sanitized 503. Structured application logs include method, route template, latency and status. Use `--no-access-log` on Uvicorn to suppress its independent raw URL log.
 
 The [report importer](../scripts/import_dusib.py) preserves historical observations from the [DUSIB report](https://delhishelterboard.in/occupancy-report/). It reads only the public location link in each shelter row. It validates date and shift headers, records missing values as null and replaces the ignored JSON output only after parsing succeeds. See [data provenance](../data/README.md). Simulation records never receive official labels.
 
@@ -114,24 +126,24 @@ Add modules when a real use case needs them. Keep HTTP validation, domain decisi
 
 ### Allocation and human approval
 
-A future proposal should use a fixed input snapshot with versioned constraints, stable ordering, an explicit objective, and deterministic tie-breaking. Record solver settings and policy versions. Test repeated runs, equal-cost solutions, insufficient space, and infeasible inputs. A model must never set allocation priorities, select recipients, approve assignments, or commit capacity.
+The current planner uses a versioned input snapshot with configured constraints, stable ordering, an explicit objective, and deterministic tie-breaking. Record solver settings and policy versions. Test repeated runs, equal-cost solutions, insufficient space, and infeasible inputs. A model must never set allocation priorities, select recipients, approve assignments, or commit capacity.
 
 Present the proposed action, applicable constraints, unmet needs, and data freshness to an authorized reviewer. Require a deliberate approval tied to the proposal version before assigning real assistance. Record the reviewer, decision, and time. If capacity or request state changes before approval, return the proposal for review.
 
 ### Concurrency and retries
 
-Before enabling reservations, require these properties.
+Maintain these guarantees when moving beyond simulation. Only previews expire in this phase. There are no temporary bed holds.
 
 - **Capacity invariant.** The number of confirmed places plus active holds cannot exceed usable capacity. Check current capacity and expected versions when writing.
 - **Atomic updates.** Couple reservation state, capacity changes, and the recorded operation outcome in one transaction where required. A failed condition must leave no partial assignment.
 - **Idempotency.** Scope a caller's operation key to the actor and action. A matching retry returns the prior outcome. Reusing a key for different input must fail.
 - **Expiry and cancellation.** Release capacity exactly once. Test concurrent approval, cancellation, expiration, and retries after a lost response.
 
-A useful acceptance test is two concurrent approvals for one remaining bed. At most one can succeed, and replaying the winner must leave capacity unchanged.
+The DynamoDB Local suite synchronizes competing writes for one remaining bed, duplicate approvals, identical retries and concurrent releases. The default Pytest suite uses Moto for isolation.
 
 ### Data provenance and privacy
 
-Phase 2 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
+Phase 3 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
 
 Collect the minimum necessary data. Exclude names, exact locations, free-text reports, access tokens, and contact details from general logs. Design redaction and review before sending any data to an AI provider.
 
@@ -139,4 +151,4 @@ Collect the minimum necessary data. Exclude names, exact locations, free-text re
 
 The planned deployment places static assets on **AWS Amplify** and exposes the API through **API Gateway** and **Lambda**. Decide how the hosted frontend routes API calls before deployment because Vite's development proxy is local. Use scoped execution roles for workloads. Keep `warmgrid` as a configurable local profile only.
 
-Plan **CloudWatch** metrics for latency, errors, conditional-write conflicts, and retries, with redacted logs and defined retention. Review regional service availability, solver packaging, authorization, cost limits, and rollback procedures before provisioning. Cloud deployment requires a separate request.
+Plan **CloudWatch** metrics for latency, errors, conditional-write conflicts, and retries, with redacted logs and defined retention. Review regional service availability, solver packaging, authorization, cost limits, and rollback procedures before provisioning. The tested Linux dependencies exceed the Lambda zip size limit. See the [container packaging check](allocation-engine.md#lambda-compatibility). Cloud deployment requires a separate request.

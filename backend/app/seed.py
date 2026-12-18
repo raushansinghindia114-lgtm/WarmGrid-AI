@@ -123,7 +123,7 @@ def fixtures():
         )
 
 
-def seed(store: Store) -> dict:
+def seed(store: Store, *, observed_at: datetime | None = None) -> dict:
     repositories = {
         Shelter: store.shelters,
         Volunteer: store.volunteers,
@@ -133,6 +133,8 @@ def seed(store: Store) -> dict:
     created = Counter()
     skipped = 0
     for record in fixtures():
+        if isinstance(record, Shelter) and observed_at:
+            record.last_updated = observed_at
         try:
             repositories[type(record)].create(record)
             created[type(record).__name__] += 1

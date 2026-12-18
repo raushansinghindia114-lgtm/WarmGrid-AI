@@ -2,7 +2,7 @@
 
 WarmGrid AI is a hackathon prototype for coordinating cold-wave assistance and shelter resources. The goal is to connect citizens who notice someone in need, volunteers who can respond, and NGO administrators who manage available space.
 
-**Phase 2 is a local simulation.** The React landing page checks liveness. FastAPI supports shelter inventory, request review, volunteers, and simulated allocation recommendations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
+**Phase 3 is a local simulation.** The React landing page checks liveness. FastAPI supports shelter inventory, request review, volunteers, and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
 
 ## What runs today
 
@@ -27,7 +27,7 @@ WarmGrid AI is a hackathon prototype for coordinating cold-wave assistance and s
 │   ├── src/             Landing page, API status, styles and tests
 │   └── vite.config.ts   React, Tailwind, API proxy and Vitest
 ├── infrastructure/      Reserved for future cloud work
-├── scripts/             HTTP smoke check and DUSIB importer
+├── scripts/             Smoke check, DUSIB importer and benchmarks
 ├── data/                Data rules and ignored local reports
 ├── docs/architecture.md Current design and future boundaries
 ├── compose.yaml         Local DynamoDB container and volume
@@ -89,6 +89,12 @@ docker compose ps
 
 Initialization checks the existing key and index layout. Repeating the seed command preserves edits and skips existing UUIDs. A new table receives 30 simulated Delhi shelters, 50 requests, 20 volunteers and 5 hand-authored recommendations. The named Docker volume survives `docker compose down`. Use `docker compose stop dynamodb` to pause it. The two health endpoints remain available without Docker.
 
+Phase 3 rejects observations older than 24 hours by default. If reusing a Phase 2 volume or older seed data, explicitly renew the simulated observation timestamps before previewing. This only touches the 30 known simulated shelter IDs. Their revisions change, invalidating outstanding proposals.
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.app.cli refresh-simulation
+```
+
 ### 4. Start both applications
 
 In terminal one, from the repository root, start FastAPI.
@@ -116,7 +122,28 @@ With both servers running, open another terminal at the repository root.
 
 This script checks the API directly, the same endpoint through Vite, and the HTML title. The expected response to `GET /health` is HTTP 200 with `{"status":"ok"}`. The response contains no configuration or credentials. To check manually, open [the direct endpoint](http://127.0.0.1:8000/health) and [the proxy endpoint](http://127.0.0.1:5173/health).
 
-## Phase 2 API
+## Phase 3 allocation engine
+
+[Read the allocation guide](docs/allocation-engine.md) for the formulation, safety assumptions, approval and cancellation examples, and [measured comparisons](docs/allocation-engine.md#measured-benchmark). Compare both strategies without changing application data.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.benchmark --demo
+.\.venv\Scripts\python.exe -m scripts.benchmark
+```
+
+The demo places 2 of 6 people with greedy and 6 of 6 with CP-SAT. The full CLI compares 50, 100, 500 and 1,000 requests across seven synthetic scenarios. It writes JSON and CSV under `data/benchmarks/`. The benchmark endpoint accepts only loopback development or test requests with 2, 50 or 100 requests, one comparison at a time.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MAX_DISTANCE_KM` | 50 | Maximum great-circle distance |
+| `MAX_AGE_HOURS` | 24 | Maximum age of shelter observations |
+| `PROPOSAL_TTL_SECONDS` | 600 | Simulation proposal lifetime |
+| `SOLVER_TIMEOUT_SECONDS` | 5 | Shared CP-SAT time budget |
+| `SOLVER_SEED` | 42 | Reproducible search seed |
+| `SOLVER_DETERMINISTIC` | true | Force one solver worker |
+| `SOLVER_WORKERS` | 1 | Worker count when deterministic mode is disabled |
+
+## Local API
 
 Open [Swagger UI](http://127.0.0.1:8000/docs) for input schemas and interactive requests. All paths below have prefix `/api/v1`. The original `/health` endpoint remains available.
 
@@ -130,10 +157,16 @@ Open [Swagger UI](http://127.0.0.1:8000/docs) for input schemas and interactive 
 | `/volunteers` | GET, POST | Filter by `availability` or create a volunteer |
 | `/volunteers/{id}` | PATCH | Update a volunteer and validate workload |
 | `/allocations` | GET | Filter by `status`, `request_id`, `shelter_id`, `volunteer_id` |
+| `/allocations/preview` | POST | Read-only greedy or optimized plan |
+| `/allocations/confirm` | POST | Approve up to 20 placements atomically |
+| `/allocations/{id}/cancel` | POST | Restore an active reservation once |
+| `/allocations/{id}` | GET | Retrieve one allocation |
+| `/allocations/metrics` | GET | Active reservations and distance metrics |
+| `/benchmarks/run` | POST | Isolated side-by-side demo or small local benchmark |
 | `/dashboard/summary` | GET | Count requests, shelter places, volunteers and outstanding proposals |
 | `/health` | GET | Process liveness |
 
-Lists return `items` and `next_cursor`. Pass the UUID cursor back as `cursor` with identical filters. `limit` defaults to 25 and accepts 1–100. A null cursor ends the list. POST returns 201. A caller-supplied UUID gives duplicate protection. Reads and updates return 200. Errors use `error.code`, `error.message` and `error.fields` with 404, 409, 422 or 503.
+Lists return `items` and `next_cursor`. Pass the UUID cursor back as `cursor` with identical filters. `limit` defaults to 25 and accepts 1–100. A null cursor ends the list. Creation of a shelter, request or volunteer returns 201. Allocation and benchmark operations return 200. A caller-supplied UUID gives duplicate protection. Reads and updates return 200. Errors use `error.code`, `error.message` and `error.fields` with 404, 409, 422 or 503.
 
 ```powershell
 $api = 'http://127.0.0.1:8000/api/v1'
@@ -144,7 +177,7 @@ $report = Invoke-RestMethod "$api/requests" -Method Post -ContentType 'applicati
 Invoke-RestMethod "$api/requests/$($report.id)/status" -Method Patch -ContentType 'application/json' -Body '{"status":"REVIEWED"}'
 ```
 
-The normal workflow is PENDING → REVIEWED → ALLOCATED → IN_PROGRESS → COMPLETED. REVIEWED can also move to UNALLOCATED and return for review. Nonterminal requests can be cancelled. For a seeded recommendation, review its details first. An ALLOCATED update requires `{"status":"ALLOCATED","allocation_id":"<recommendation UUID>","human_approved":true}` on the matching reviewed request. This simulates an approval and writes an audit event. It cannot authenticate a reviewer, reserve beds or send help.
+The normal workflow is PENDING → REVIEWED → ALLOCATED → IN_PROGRESS → COMPLETED. REVIEWED can also move to UNALLOCATED and return for review. Use `required_accessibility` and `required_facilities` on new requests for mandatory constraints. Only reviewed groups are eligible. Preview does not hold capacity. Inspect the output before confirming with a simulated reviewer UUID, explicit approval and an `Idempotency-Key` header. Use the dedicated cancellation endpoint for active reservations. Completion releases the beds. Existing hand-authored recommendations still require explicit human approval on the status route and now reserve capacity through the same rules. No volunteer is selected automatically.
 
 ## Public occupancy snapshot
 
@@ -169,7 +202,7 @@ npm.cmd run build
 Set-Location ..
 ```
 
-Pytest uses Moto for isolated DynamoDB CRUD, indexing, pagination, concurrency and API checks. It also tests model validation, configuration, liveness and the offline DUSIB parser. Docker and network access are unnecessary for the unit suite. Vitest uses jsdom and mocked HTTP responses to test the role descriptions, navigation, and health indicator. The production build type-checks the app and writes static assets to `frontend/dist/`. Use `npm.cmd run test:watch` in `frontend/` for interactive frontend testing.
+Pytest uses Moto for isolated DynamoDB CRUD, indexing, pagination, concurrency and API checks. It also tests model validation, configuration, liveness and the offline DUSIB parser. Docker and network access are unnecessary for the default suite. With DynamoDB Local running, set `$env:WARMGRID_TEST_LOCAL = '1'` before Pytest to include four real transaction races, then remove that environment variable. Vitest uses jsdom and mocked HTTP responses to test the role descriptions, navigation, and health indicator. The production build type-checks the app and writes static assets to `frontend/dist/`. Use `npm.cmd run test:watch` in `frontend/` for interactive frontend testing.
 
 ## Troubleshooting
 
@@ -183,4 +216,4 @@ Pytest uses Moto for isolated DynamoDB CRUD, indexing, pagination, concurrency a
 
 ## Scope and next steps
 
-See [architecture](docs/architecture.md) for the local schema, approval boundaries, and deferred production design. Read [AGENTS.md](AGENTS.md) before contributing. Optimization, AI agents, maps, live weather, real reservations and AWS deployment are outside Phase 2.
+See [architecture](docs/architecture.md) for the local schema, approval boundaries, and deferred production design. Read [AGENTS.md](AGENTS.md) before contributing. AI agents, maps, weather, real-world assistance and AWS deployment remain outside Phase 3.

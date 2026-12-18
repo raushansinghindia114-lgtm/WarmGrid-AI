@@ -1,16 +1,19 @@
+from threading import BoundedSemaphore
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import BaseModel
 
 from . import services
 from .database import connect
+from .errors import DomainError
 from .models import (
     Allocation,
     AllocationStatus,
     AssistanceRequest,
     Dashboard,
+    Model,
     NewRequest,
     Page,
     Priority,
@@ -22,7 +25,10 @@ from .models import (
     Volunteer,
     VolunteerPatch,
 )
+from .proposals import Preview, PreviewInput, Proposals
 from .repository import Store
+from .reservations import Approval, Confirmation, Outcome, cancel, confirm
+from .scenarios import Comparison, Scenario, compare
 
 
 class ErrorDetail(BaseModel):
@@ -81,6 +87,8 @@ def get_shelter(id: UUID, db: Database) -> Shelter:
 @router.post("/shelters", status_code=201, tags=["Shelters"])
 def create_shelter(body: Shelter, db: Database) -> Shelter:
     """Add a simulated shelter. A repeated UUID yields a conflict."""
+    if body.reserved_capacity:
+        raise DomainError("reserved_capacity", "Reservations must be confirmed separately.", 422)
     return db.shelters.create(body)
 
 
@@ -112,9 +120,11 @@ def create_request(body: NewRequest, db: Database) -> AssistanceRequest:
 
 
 @router.patch("/requests/{id}/status", tags=["Requests"])
-def update_status(id: UUID, body: StatusChange, db: Database) -> AssistanceRequest:
+def update_status(
+    id: UUID, body: StatusChange, db: Database, request: Request
+) -> AssistanceRequest:
     """ALLOCATED requires a matching recommendation and explicit human_approved=true."""
-    return services.change_status(db, id, body)
+    return services.change_status(db, id, body, request.app.state.settings)
 
 
 @router.get("/volunteers", tags=["Volunteers"])
@@ -159,3 +169,91 @@ def list_allocations(
 def summary(db: Database) -> Dashboard:
     """Summarize simulated inventory, open places, requests and volunteer workload."""
     return services.dashboard(db)
+
+
+proposals = Proposals()
+benchmark_slot = BoundedSemaphore(1)
+IdempotencyKey = Annotated[
+    str, Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
+]
+
+
+@router.post("/allocations/preview", tags=["Allocations"])
+def preview_allocations(body: PreviewInput, db: Database, request: Request) -> Preview:
+    """Plan whole-group placements for reviewed requests without any persistent writes."""
+    return proposals.preview(db, body, request.app.state.settings)
+
+
+@router.post("/allocations/confirm", tags=["Allocations"])
+def confirm_allocations(
+    body: Confirmation, db: Database, key: IdempotencyKey, request: Request
+) -> Outcome:
+    """Confirm up to 20 proposed placements atomically. Retry with the same key and body."""
+    return confirm(db, proposals, body, key, request.app.state.settings)
+
+
+@router.post("/allocations/{id}/cancel", tags=["Allocations"])
+def cancel_allocation(id: UUID, body: Approval, db: Database, key: IdempotencyKey) -> Outcome:
+    """Release an approved simulation reservation exactly once."""
+    return cancel(db, id, body, key)
+
+
+class AllocationMetrics(Model):
+    data_source: Literal["SIMULATED"] = "SIMULATED"
+    active_reservations: int
+    reserved_people: int
+    average_distance_km: float
+    total_person_distance_km: float
+    by_status: dict[AllocationStatus, int]
+
+
+@router.get("/allocations/metrics", tags=["Allocations"])
+def allocation_metrics(db: Database) -> AllocationMetrics:
+    """Count lifecycle outcomes and aggregate active simulated reservations."""
+    rows = list(db.allocations.records())
+    active = [a for a in rows if a.status == AllocationStatus.APPROVED and a.reserved_people]
+    return AllocationMetrics(
+        active_reservations=len(active),
+        reserved_people=sum(a.reserved_people for a in active),
+        average_distance_km=sum(a.distance_km for a in active) / max(len(active), 1),
+        total_person_distance_km=sum(a.reserved_people * a.distance_km for a in active),
+        by_status={state: sum(a.status == state for a in rows) for state in AllocationStatus},
+    )
+
+
+@router.get("/allocations/{id}", tags=["Allocations"])
+def get_allocation(id: UUID, db: Database) -> Allocation:
+    return db.allocations.read(id)[0]
+
+
+class BenchmarkInput(Model):
+    scenario: Scenario = "adversarial"
+    count: Literal[2, 50, 100] = 2
+
+
+@router.post("/benchmarks/run", tags=["Benchmark"])
+def run_benchmark(body: BenchmarkInput, request: Request) -> Comparison:
+    """Local synthetic comparison only. Defaults to the six-person demo."""
+    settings = request.app.state.settings
+    if (
+        settings.warmgrid_env == "production"
+        or not request.client
+        or request.client.host not in {"127.0.0.1", "::1", "localhost"}
+    ):
+        raise DomainError("local_only", "Benchmark requires a local development client.", 403)
+    if not benchmark_slot.acquire(blocking=False):
+        raise DomainError("busy", "Benchmark already running.", 429)
+    try:
+        return compare(
+            body.scenario,
+            body.count,
+            settings.model_copy(
+                update={
+                    "solver_timeout_seconds": min(2, settings.solver_timeout_seconds),
+                    "solver_deterministic": True,
+                    "max_distance_km": 20,
+                }
+            ),
+        )
+    finally:
+        benchmark_slot.release()

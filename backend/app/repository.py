@@ -84,9 +84,9 @@ class Repository[T: Record]:
         except self.client.exceptions.ConditionalCheckFailedException as exc:
             raise Conflict() from exc
 
-    def records(
+    def snapshots(
         self, *, state=None, cursor: UUID | None = None, page_size: int = 100, **filters
-    ) -> Iterator[T]:
+    ) -> Iterator[tuple[T, str]]:
         options = {"TableName": self.table.name}
         if state is None:
             condition = Key("kind").eq(self.kind)
@@ -104,7 +104,11 @@ class Repository[T: Record]:
             for item in page["Items"]:
                 row = self.decode(item)
                 if all(v is None or getattr(row, k) == v for k, v in filters.items()):
-                    yield row
+                    yield row, item["revision"]
+
+    def records(self, **filters) -> Iterator[T]:
+        for row, _ in self.snapshots(**filters):
+            yield row
 
     def page(self, limit: int, cursor: UUID | None, **filters) -> Page[T]:
         rows = self.records(cursor=cursor, page_size=limit + 1, **filters)
@@ -138,6 +142,15 @@ class Store:
         self, updates: list[tuple[Record, str]], event: AuditEvent, checks: list[tuple[Record, str]]
     ) -> None:
         """Commit status and audit together, checking all read revisions."""
+        self.commit(updates, [event], checks)
+
+    def commit(
+        self,
+        updates: list[tuple[Record, str]],
+        creates: list[Record],
+        checks: list[tuple[Record, str]],
+    ) -> None:
+        """Check versions and absent keys inside the same atomic transaction."""
         operations = []
         for record, revision in updates:
             operations.append(
@@ -159,15 +172,16 @@ class Store:
                     }
                 }
             )
-        operations.append(
-            {
-                "Put": {
-                    "TableName": self.table.name,
-                    "Item": item_for(event),
-                    **transaction_condition(Attr("id").not_exists()),
+        for record in creates:
+            operations.append(
+                {
+                    "Put": {
+                        "TableName": self.table.name,
+                        "Item": item_for(record),
+                        **transaction_condition(Attr("id").not_exists()),
+                    }
                 }
-            }
-        )
+            )
         client = self.table.meta.client
         try:
             client.transact_write_items(TransactItems=operations)
