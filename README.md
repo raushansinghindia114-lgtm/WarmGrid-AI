@@ -2,13 +2,13 @@
 
 WarmGrid AI is a hackathon prototype for coordinating cold-wave assistance and shelter resources. The goal is to connect citizens who notice someone in need, volunteers who can respond, and NGO administrators who manage available space.
 
-**Phase 4 is a local simulation.** The React landing page checks liveness. FastAPI supports shelter inventory, request review, volunteers, shared allocation proposals and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
+**Phase 5 is a local simulation.** The React dashboard coordinates synthetic Delhi reports, mapped resources and human-reviewed recommendations. FastAPI supports shelter inventory, request review, volunteers, shared allocation proposals and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
 
 ## What runs today
 
 | Component | Implementation | Local address |
 | --- | --- | --- |
-| Landing page | React, TypeScript, Vite, Tailwind CSS | [127.0.0.1:5173](http://127.0.0.1:5173/) |
+| Coordinator dashboard | React, TypeScript, Vite, Tailwind CSS | [127.0.0.1:5173](http://127.0.0.1:5173/) |
 | Backend and health endpoint | Python 3.12, FastAPI, Pydantic, Uvicorn | [127.0.0.1:8000/health](http://127.0.0.1:8000/health) |
 | Interactive API docs | FastAPI OpenAPI UI | [127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) |
 | Database | DynamoDB Local in Docker Compose | `http://127.0.0.1:8001` |
@@ -24,7 +24,7 @@ WarmGrid AI is a hackathon prototype for coordinating cold-wave assistance and s
 │   └── requirements*.txt
 ├── frontend/
 │   ├── public/          Local logo and winter illustration
-│   ├── src/             Landing page, API status, styles and tests
+│   ├── src/             Dashboard, maps, workflow, API client and tests
 │   └── vite.config.ts   React, Tailwind, API proxy and Vitest
 ├── infrastructure/      Lambda and ECR deployment plan only
 ├── scripts/             Smoke check, DUSIB importer and benchmarks
@@ -74,13 +74,14 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
 Process environment variables take precedence over the root `.env` file, followed by defaults. Restart FastAPI after changing settings. Invalid environment names and blank profile or region values fail validation. Setting `production` does not enable deployment or AWS calls.
 
-Keep credentials out of this repository. All frontend code and bundled configuration are public. The frontend uses a relative `/health` URL and needs no AWS settings.
+Keep credentials out of this repository. All frontend code and bundled configuration are public. The frontend needs no AWS settings. Vite forwards `/api/v1` and `/health` to the local API. Override `VITE_API_BASE_URL` in `frontend/.env.local` only for a trusted simulation API, including the `/api/v1` suffix. Restart Vite after changes. Never pass keys or raw credentials to Vite.
 
 ### 3. Start and populate DynamoDB Local
 
 Run these commands at the repository root. Wait for the database container to start before running the CLI.
 
 ```powershell
+$env:AWS_REGION = 'ap-southeast-2'
 docker compose up -d dynamodb
 docker compose ps
 .\.venv\Scripts\python.exe -m backend.app.cli init
@@ -99,9 +100,12 @@ The engine rejects observations older than 24 hours by default. If reusing older
 
 ### 4. Start both applications
 
-In terminal one, from the repository root, start FastAPI.
+In terminal one, from the repository root, start FastAPI for the presentation. These overrides select the project region, synthetic AI fixtures and live weather. Use `WEATHER_MODE=off` to avoid external weather requests.
 
 ```powershell
+$env:AWS_REGION = 'ap-southeast-2'
+$env:AI_MODE = 'mock'
+$env:WEATHER_MODE = 'live'
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload --reload-dir backend --host 127.0.0.1 --port 8000
 ```
 
@@ -112,7 +116,25 @@ Set-Location frontend
 npm.cmd run dev
 ```
 
-Open [the landing page](http://127.0.0.1:5173/). The header should show **API online**. The page sends a liveness request when it loads. Refresh after restarting the API to check again. Stop each server with Ctrl+C.
+Open [the dashboard](http://127.0.0.1:5173/). Check **API online** in the sidebar. Use Refresh to reload the data. Stop each server with Ctrl+C.
+
+### Coordinator workspace
+
+| Route | What to try |
+| --- | --- |
+| `/` | Check city totals, urgent groups, shelter occupancy and recent activity. |
+| `/map` | Filter layers, zoom into clusters and open record details. OpenStreetMap tiles require network access. Markers and directory views work independently of tile requests. |
+| `/report` | Choose Hinglish, Hindi or English. Check inferred fields, correct missing details, confirm coordinates, inspect the priority and confirm as a simulated reviewer. Unknown text needs manual input. |
+| `/requests` | Search or filter, then open a detail drawer to review a pending group or manage a reservation. |
+| `/shelters`, `/volunteers` | Inspect inventory and availability. Edit simulated free beds and status in a shelter drawer. Volunteers are read-only. |
+| `/allocation` | Select reviewed groups and preview optimized or greedy recommendations, or compare both. Review proposed straight lines and reasons before approving. Cancel a reservation to release beds. |
+| `/analytics` | Compare stored synthetic runs by workload and scenario. Live AI evaluation is pending. |
+| `/demo` | Run isolated scenarios without changing the seeded inventory. |
+| `/guide` | Read the original prototype and role descriptions. |
+
+For a three-minute walkthrough, start with **Compare Both** in Demo Lab. Follow the two groups and bed counts as the algorithms place whole families. Try the English fixture in **Multilingual report**, supply a missing count and approve a disposable preview. **Last bed** races two genuine transactions. **Stale proposal** closes a shelter between preview and approval and requests a fresh recommendation. The last two use `POST /api/v1/demo/transactions/{scenario}` with `last-bed` or `stale` on DynamoDB Local. Finish in Analytics with the 1,000-request accessibility comparison.
+
+The main report and allocation pages write to your local simulation. Demo Lab uses separate data. Use synthetic details and locations throughout.
 
 ### 5. Verify local integration
 
@@ -221,11 +243,14 @@ Run from the repository root. Neither server needs to be running.
 .\.venv\Scripts\python.exe -m pytest backend -q
 Set-Location frontend
 npm.cmd test
+npm.cmd run lint
 npm.cmd run build
 Set-Location ..
 ```
 
 Pytest uses Moto for isolated DynamoDB CRUD, indexing, pagination, concurrency and API checks. It also tests model validation, configuration, liveness and the offline DUSIB parser. Docker and network access are unnecessary for the default suite. With DynamoDB Local running, set `$env:WARMGRID_TEST_LOCAL = '1'` before Pytest to include concurrent approvals, cancellations, cleanup races and application restarts, then remove that environment variable. Vitest uses jsdom and mocked HTTP responses to test the role descriptions, navigation, and health indicator. The production build type-checks the app and writes static assets to `frontend/dist/`. Use `npm.cmd run test:watch` in `frontend/` for interactive frontend testing.
+
+For browser integration, start both applications with the demo settings above, refresh the seeded shelters and run `npm.cmd run test:browser` from `frontend/` with Google Chrome installed. The tests use loopback URLs, require mock AI and expect the seed fixtures. A successful run adds one cancelled synthetic request and its history, with the reserved beds restored. Screenshots and test diagnostics stay under ignored `data/phase5/`.
 
 ## Troubleshooting
 
@@ -239,7 +264,7 @@ Pytest uses Moto for isolated DynamoDB CRUD, indexing, pagination, concurrency a
 
 ## Scope and next steps
 
-See [architecture](docs/architecture.md) for the schema and approval boundaries. The [deployment plan](infrastructure/README.md) describes Python 3.12 x86-64 Lambda containers and Amazon ECR. Read [AGENTS.md](AGENTS.md) before contributing. The reporting frontend, maps, real-world assistance and AWS deployment remain outside Phase 4.
+See [architecture](docs/architecture.md) for the schema and approval boundaries. The [deployment plan](infrastructure/README.md) describes Python 3.12 x86-64 Lambda containers and Amazon ECR. Read [AGENTS.md](AGENTS.md) before contributing. Authenticated review, automated replanning, real-world assistance and deployment remain outside Phase 5.
 
 ### AWS Winter Hacks 2026 disclosure
 

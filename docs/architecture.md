@@ -1,14 +1,15 @@
 # WarmGrid AI architecture
 
-## Phase 4 local runtime
+## Phase 5 local runtime
 
-The React page still renders without the backend. FastAPI additionally exposes versioned simulation endpoints backed by DynamoDB Local. Only the separate report importer contacts DUSIB. No cloud resources are required.
+The React dashboard opens on the simulation. The shell, guide and recorded analytics remain usable during an API outage. FastAPI additionally exposes versioned simulation endpoints backed by DynamoDB Local. Only the separate report importer contacts DUSIB. No cloud resources are required.
 
 ```mermaid
 flowchart LR
     Browser[Browser] -->|GET /| Vite[Vite on 127.0.0.1 port 5173]
-    Browser -->|GET /health| Vite
-    Vite -->|Proxy /health| API[FastAPI on 127.0.0.1 port 8000]
+    Browser -->|Requests under /api/v1 and /health| Vite
+    Browser -->|Visible map tiles| OSM[OpenStreetMap]
+    Vite -->|Same-origin proxy| API[FastAPI on 127.0.0.1 port 8000]
     Env[Environment and optional root .env] --> Settings[Pydantic settings]
     Settings --> API
     Client[API client or Swagger UI] -->|/api/v1| API
@@ -31,9 +32,17 @@ flowchart LR
 ### Request path
 
 1. Vite serves the React application, bundled font, and local SVG artwork. Tailwind builds styles with the Vite plugin.
-2. When the page mounts, `ApiStatus` requests `/health` from the current origin. Vite forwards that path to Uvicorn. A same-origin request avoids a broad CORS policy.
-3. FastAPI serializes a typed `HealthResponse`. A successful request returns HTTP 200 and `{"status":"ok"}`. It makes no external calls. This signal describes process liveness only.
-4. The indicator shows **API online** for a successful response with the expected status. An unexpected response, network failure, or five-second timeout shows **API unavailable**. Reloading the page starts a new check. The indicator says nothing about shelter availability or an active response service.
+2. React Router selects a lazy page inside the coordinator shell. The typed client uses the Vite proxy or a public `VITE_API_BASE_URL`. No frontend AWS SDK or provider secret is needed.
+3. TanStack Query checks health every 30 seconds and refreshes the city every minute. The city query loads the dashboard summary and follows every cursor for the four directories. It rejects repeated cursors. A failed refresh displays a retry message. The last successful timestamp tracks the city query. Liveness alone gives no guarantee of inventory freshness.
+4. Dashboard counts exclude completed and cancelled groups from the active queue. Urgent means active high or critical priority. All shelter beds contribute to occupancy, while only open beds contribute to availability. A location estimate uses the nearest listed shelter as a landmark. Map clusters, labels and straight-line proposals use the same coordinates. OpenStreetMap sees tile requests for the visible area. Use synthetic locations only.
+5. The header requests city weather at a fixed Delhi point every ten minutes. Incident weather uses confirmed coordinates through the backend. Only mock mode enables raw text analysis in the UI. Manual input sends structured facts. Corrections, explicit citizen confirmation and separate reviewer approval precede creation. The request API omits detailed audit metadata, so the reporting workflow displays the explanation before approval.
+6. A synchronous lock rejects duplicate clicks. The report keeps one key during the form lifetime. Approval and cancellation keep a retry key with the matching identifiers in tab session storage. Requests, reports and precise coordinates are never persisted in browser storage by this client. A successful mutation invalidates city data. Expiry and HTTP 409 block approval until review of a new preview. Server revisions and conditional transactions remain authoritative.
+
+### Isolated demonstrations and measurements
+
+Demo Lab calls the bounded benchmark and synthetic multilingual endpoints only on interaction. The new transaction endpoint checks loopback and non-production mode, limits work to one run per process, creates a private random DynamoDB Local table and deletes it after the scenario. The last-bed case synchronizes independent stores immediately before commit. The stale case changes a shelter revision, tries approval and generates a separate preview. Neither path retries a reservation automatically.
+
+Analytics bundles the measured rows from [results.json](benchmarks/results.json), the structured counterpart of [results.csv](benchmarks/results.csv). Workload and scenario selectors pair strategies by key. People counts, rates, latency, distance, violations and solver outcomes come from the recorded runs. Timings are single observations. No benchmark or inference runs on page load. Failed provider calls and mock results cannot establish live model accuracy.
 
 ### Configuration boundary
 
@@ -117,6 +126,7 @@ The [report importer](../scripts/import_dusib.py) preserves historical observati
 
 - Pytest uses HTTPX's ASGI transport to exercise the health contract without a socket. Settings tests isolate environment variables and use a credential-free test file. Moto tests cover persistence, conflicts, pagination, approval checks and dashboard aggregation. The importer uses offline HTML fixtures in tests.
 - Vitest and Testing Library render the page in jsdom with controlled responses. Tests cover the prototype notice, roles, navigation, API success, invalid responses, and network failure.
+- Playwright drives the local review, reservation and cancellation journey, compares inventory before and after, exercises isolated scenarios and checks responsive navigation. The conflict UI test intercepts confirmation with HTTP 409. The stale demo exercises actual revision rejection.
 - `scripts/smoke.ps1` verifies both HTTP paths and the Vite entry page against running processes. See [local setup](../README.md#local-setup).
 
 ## Proposed architecture for later phases
@@ -165,7 +175,7 @@ The DynamoDB Local suite synchronizes competing writes for one remaining bed, du
 
 ### Data provenance and privacy
 
-Phase 4 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
+Phase 5 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
 
 Collect the minimum necessary data. Exclude names, exact locations, free-text reports, access tokens, and contact details from general logs. Design redaction and review before sending any data to an AI provider.
 

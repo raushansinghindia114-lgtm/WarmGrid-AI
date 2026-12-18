@@ -13,6 +13,7 @@ import pytest
 from app.config import Settings
 from app.database import connect, initialize
 from app.errors import DomainError
+from app.main import app
 from app.models import AssistanceRequest, Shelter
 from app.proposals import PreviewInput, preview
 from app.reporting.contracts import Review
@@ -20,6 +21,7 @@ from app.reporting.review import approve
 from app.reporting.weather import WeatherService
 from app.repository import Store
 from app.reservations import Approval, Confirmation, cancel, confirm
+from fastapi.testclient import TestClient
 
 pytestmark = pytest.mark.skipif(
     os.getenv("WARMGRID_TEST_LOCAL") != "1",
@@ -245,3 +247,28 @@ def test_simultaneous_report_approval(local, position, identical_key):
         assert results[0] == results[1]
     assert len(list(db.requests.records())) == len(list(db.events.records())) == 1
     assert db.table.scan()["Count"] == 3
+
+
+@pytest.mark.parametrize("scenario", ["last-bed", "stale"])
+def test_demo_isolated(local, scenario, monkeypatch):
+    db, settings = local
+    settings.warmgrid_env = "test"
+    monkeypatch.setitem(app.state._state, "settings", settings)
+    with TestClient(app, client=("127.0.0.1", 5000)) as client:
+        path = "/api/v1/demo/transactions/" + scenario
+        res = client.post(path)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["simulation_mode"]
+        results = [a["result"] for a in data["attempts"]]
+        if scenario == "last-bed":
+            assert sorted(results) == ["APPROVED", "conflict"]
+            assert data["confirmed"] == 1 and data["shelters"][0]["available_capacity"] == 0
+        else:
+            assert results == ["stale_proposal"] and not data["confirmed"]
+            assert (
+                data["revised"]["assignments"][0]["shelter_id"] != data["attempts"][0]["shelter_id"]
+            )
+        assert not db.table.scan()["Items"]
+        settings.warmgrid_env = "production"
+        assert client.post(path).status_code == 403

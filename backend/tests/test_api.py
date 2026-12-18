@@ -22,6 +22,7 @@ async def test_health_and_openapi(client):
         "ai/status": {"get"},
         "ai/metrics": {"get"},
         "demo/analyze-report": {"post"},
+        "demo/transactions/{scenario}": {"post"},
         "weather": {"get"},
         "priority/assess": {"post"},
         "health": {"get"},

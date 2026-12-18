@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
 from .config import Settings
+from .demo_transactions import router as demo_router
 from .errors import DomainError
 from .reporting.api import router as reporting_router
 from .routes import ErrorDetail, ErrorResponse, health, router
@@ -24,6 +25,7 @@ app.state.settings = Settings()
 app.add_api_route("/health", health, tags=["Health"])
 app.include_router(router)
 app.include_router(reporting_router)
+app.include_router(demo_router)
 
 log = logging.getLogger("warmgrid")
 log.setLevel(logging.INFO)
