@@ -47,7 +47,7 @@ def _encode(pairs: tuple[Pair, ...]) -> str:
     return encoded.decode()
 
 
-def _item(snapshot: Snapshot) -> dict:
+def proposal_item(snapshot: Snapshot) -> dict:
     return {
         "kind": "Proposal",
         **snapshot.model_dump(mode="json", exclude={"pairs"}),
@@ -61,15 +61,18 @@ class ProposalRepository:
 
     def create(self, snapshot: Snapshot) -> None:
         try:
-            self.table.put_item(Item=_item(snapshot), ConditionExpression=Attr("id").not_exists())
+            self.table.put_item(
+                Item=proposal_item(snapshot), ConditionExpression=Attr("id").not_exists()
+            )
         except self.table.meta.client.exceptions.ConditionalCheckFailedException as exc:
             raise Duplicate() from exc
 
-    def get(self, proposal_id: UUID) -> Snapshot:
+    def lookup(self, proposal_id: UUID) -> Snapshot | None:
+        """Historical lookup for comparison only. Never authorizes a reservation."""
         key = {"kind": "Proposal", "id": str(proposal_id)}
         row = self.table.get_item(Key=key, ConsistentRead=True).get("Item")
         if not row:
-            raise DomainError("stale_proposal", "Proposal unavailable. Preview again.")
+            return None
         try:
             if not isinstance(row["expires_at"], (int, Decimal)):
                 raise TypeError("TTL must be numeric")
@@ -85,6 +88,12 @@ class ProposalRepository:
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise DomainError("invalid_record", "Invalid stored proposal.", 503) from exc
+        return snapshot
+
+    def get(self, proposal_id: UUID) -> Snapshot:
+        snapshot = self.lookup(proposal_id)
+        if not snapshot:
+            raise DomainError("stale_proposal", "Proposal unavailable. Preview again.")
         if snapshot.expires_at <= now().timestamp():
             raise DomainError("stale_proposal", "Proposal expired. Preview again.")
         if snapshot.status == "CONFIRMED":
@@ -114,4 +123,4 @@ class ProposalRepository:
             & Attr("expires_at").eq(snapshot.expires_at)
             & Attr("expires_at").gt(checked_at)
         )
-        return _item(updated), condition
+        return proposal_item(updated), condition

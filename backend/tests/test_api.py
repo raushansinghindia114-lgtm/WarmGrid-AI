@@ -29,6 +29,7 @@ async def test_health_and_openapi(client):
         "dashboard/summary": {"get"},
         "allocations": {"get"},
         "allocations/preview": {"post"},
+        "allocations/replan": {"post"},
         "allocations/confirm": {"post"},
         "allocations/{id}/cancel": {"post"},
         "allocations/{id}": {"get"},
@@ -78,7 +79,12 @@ async def test_volunteers_and_summary(client, position, shelter_data):
 async def test_pagination_and_filters(client, position):
     ids = set()
     for priority in ["HIGH", "LOW", "HIGH", "CRITICAL", "HIGH", "HIGH", "HIGH"]:
-        data = {**position, "priority": priority, "description": "Simulated", "people_count": 2}
+        data = {
+            **position,
+            "priority": priority,
+            "description": "Simulated",
+            "people_count": 2,
+        }
         result = await client.post("requests", json=data)
         assert result.status_code == 201
         if priority == "HIGH":
@@ -120,7 +126,10 @@ async def test_approval_and_completion(client, store, position, shelter_data):
     volunteer = store.volunteers.create(Volunteer(**position, name="Example", availability=False))
     proposal = store.allocations.create(
         Allocation(
-            request_id=req.id, shelter_id=shelter.id, volunteer_id=volunteer.id, distance_km=1.25
+            request_id=req.id,
+            shelter_id=shelter.id,
+            volunteer_id=volunteer.id,
+            distance_km=1.25,
         )
     )
     url = f"requests/{req.id}/status"

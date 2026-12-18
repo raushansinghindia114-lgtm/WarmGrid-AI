@@ -12,7 +12,7 @@ def test_local_defaults(monkeypatch):
     settings = Settings(_env_file=None)
     assert settings.warmgrid_env == "development"
     assert settings.aws_profile == "warmgrid"
-    assert settings.aws_region == "us-east-1"
+    assert settings.aws_region == "ap-southeast-2"
 
 
 def test_environment_overrides_file(monkeypatch):

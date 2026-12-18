@@ -2,7 +2,7 @@
 
 WarmGrid AI is a hackathon prototype for coordinating cold-wave assistance and shelter resources. The goal is to connect citizens who notice someone in need, volunteers who can respond, and NGO administrators who manage available space.
 
-**Phase 5 is a local simulation.** The React dashboard coordinates synthetic Delhi reports, mapped resources and human-reviewed recommendations. FastAPI supports shelter inventory, request review, volunteers, shared allocation proposals and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
+**Phase 6 is a local simulation.** The React dashboard coordinates synthetic Delhi reports, mapped resources and human-reviewed recommendations. FastAPI supports shelter inventory, request review, volunteers, shared allocation proposals and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
 
 ## What runs today
 
@@ -68,7 +68,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | --- | --- | --- |
 | `WARMGRID_ENV` | `development` | Accepted values are `development`, `test`, and `production`. |
 | `AWS_PROFILE` | `warmgrid` | Local SDK profile. A missing profile gets an empty in-memory configuration. |
-| `AWS_REGION` | `us-east-1` | Region used by boto3. |
+| `AWS_REGION` | `ap-southeast-2` | Project region used by boto3. Keep the demo on mock AI. The legacy US inference profile has not been validated for this project. |
 | `DYNAMODB_ENDPOINT_URL` | `http://127.0.0.1:8001` | HTTP loopback endpoint with an explicit port. |
 | `DYNAMODB_TABLE` | `warmgrid-local` | Local table name. Use another name for an isolated demo. |
 
@@ -97,6 +97,26 @@ The engine rejects observations older than 24 hours by default. If reusing older
 ```powershell
 .\.venv\Scripts\python.exe -m backend.app.cli refresh-simulation
 ```
+
+### Prepare a clean presentation
+
+Use this instead of the regular seed and API startup when making a recording. Stop the previous API first. Run from the repository root in one PowerShell session with Docker Desktop ready.
+
+```powershell
+$env:AWS_REGION = 'ap-southeast-2'
+$env:WARMGRID_ENV = 'development'
+$env:AI_MODE = 'mock'
+$env:WEATHER_MODE = 'live'
+docker compose up -d dynamodb
+$demo = .\.venv\Scripts\python.exe -m backend.app.cli reset-simulation | ConvertFrom-Json
+if (-not $demo.table) { throw 'Could not prepare the demo' }
+$env:DYNAMODB_TABLE = $demo.table
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+Start Vite in a second terminal as below. Refresh the browser after switching tables. The reset creates a new, randomly named DynamoDB Local simulation and prints its name as JSON. Keep the returned table name if you want to resume the same run in a different shell. Old tables, historical imports and user entries remain intact. No previous test history appears in the clean view. The command rejects production mode and non-loopback endpoints. It does not clean up old presentation tables.
+
+A fixed January 2026 reference previously gave months-long waits. CLI seeding now uses one UTC reference and a separate seeded distribution of minutes. Aging continues between page loads. Existing rows keep their original timestamps. The five initial recommendations are illustrative examples. Their **Created** times describe the synthetic scenario. No beds have been reserved.
 
 ### 4. Start both applications
 
@@ -132,7 +152,9 @@ Open [the dashboard](http://127.0.0.1:5173/). Check **API online** in the sideba
 | `/demo` | Run isolated scenarios without changing the seeded inventory. |
 | `/guide` | Read the original prototype and role descriptions. |
 
-For a three-minute walkthrough, start with **Compare Both** in Demo Lab. Follow the two groups and bed counts as the algorithms place whole families. Try the English fixture in **Multilingual report**, supply a missing count and approve a disposable preview. **Last bed** races two genuine transactions. **Stale proposal** closes a shelter between preview and approval and requests a fresh recommendation. The last two use `POST /api/v1/demo/transactions/{scenario}` with `last-bed` or `stale` on DynamoDB Local. Finish in Analytics with the 1,000-request accessibility comparison.
+For a three-minute walkthrough, start with **Compare Both** in Demo Lab. Follow the two groups and bed counts as the algorithms place whole families. Try the English fixture in **Multilingual report**, supply a missing count and approve a disposable preview. **Last bed** races two genuine transactions. **Stale proposal** closes a shelter between preview and approval and requests a fresh recommendation. Review the previous and replacement shelters and choose **Approve alternative**, then **Reset Simulation**. The last two use `POST /api/v1/demo/transactions/{scenario}` with `last-bed` or `stale` on DynamoDB Local. Finish in Analytics with the 1,000-request accessibility comparison.
+
+To demonstrate recovery in the main workspace, select a reviewed request in Allocation Engine and generate a preview. In a second tab, close its shelter from Shelters, keeping the physical free count unchanged. Try to confirm the original preview. Inspect the amber comparison, select **Review alternative** and approve in the confirmation dialog. Reopen the original shelter and cancel the demo booking, or prepare a fresh table for the next recording.
 
 The main report and allocation pages write to your local simulation. Demo Lab uses separate data. Use synthetic details and locations throughout.
 
@@ -159,7 +181,7 @@ Try B for Hindi or C for a missing group size. See the [workflow and API example
 
 ## Allocation engine and shared proposals
 
-Preview stores only the proposed request and shelter IDs, their revisions, the proposal ID, strategy, timestamps and status. It leaves requests, allocations and bed counts unchanged. Previews expire after ten minutes by default. Confirmation checks the deadline even if DynamoDB still has the row. A missing, expired or stale proposal returns HTTP 409. Generate a new preview and review it again.
+Preview stores only the proposed request and shelter IDs, their revisions, the proposal ID, strategy, timestamps and status. It leaves requests, allocations and bed counts unchanged. Previews expire after ten minutes by default. Confirmation checks the deadline even if DynamoDB still has the row. A missing, expired or stale proposal returns HTTP 409. The UI automatically rechecks one failed selection of up to 20 groups through the optimized engine. It can recommend the same site if the updated inventory remains eligible. No beds are held until a fresh explicit approval. A failed comparison, an expired replacement or a larger expired batch requires manual recomputation. See [replanning](docs/allocation-engine.md#conflict-aware-replanning).
 
 Confirm up to 20 groups at a time. After a partial approval, specify the remaining request IDs explicitly. Preview again if their shelter revisions changed. Retry an interrupted confirmation with the original body and key, even after proposal cleanup. See [preview, review and release](docs/allocation-engine.md#preview-review-and-release) for details.
 
@@ -196,6 +218,8 @@ Open [Swagger UI](http://127.0.0.1:8000/docs) for input schemas and interactive 
 | `/volunteers` | GET, POST | Filter by `availability` or create a volunteer |
 | `/volunteers/{id}` | PATCH | Update a volunteer and validate workload |
 | `/allocations` | GET | Filter by `status`, `request_id`, `shelter_id`, `volunteer_id` |
+| `/allocations/replan` | POST | Compare prior placements with current eligibility. Requires an Idempotency-Key. |
+| `/demo/transactions/{scenario}` | POST | Isolated last-bed race or stale preview with manual replacement approval |
 | `/allocations/preview` | POST | Generate a greedy or optimized plan and save expiring metadata |
 | `/allocations/confirm` | POST | Approve up to 20 placements atomically |
 | `/allocations/{id}/cancel` | POST | Restore an active reservation once |
@@ -250,7 +274,7 @@ Set-Location ..
 
 Pytest uses Moto for isolated DynamoDB CRUD, indexing, pagination, concurrency and API checks. It also tests model validation, configuration, liveness and the offline DUSIB parser. Docker and network access are unnecessary for the default suite. With DynamoDB Local running, set `$env:WARMGRID_TEST_LOCAL = '1'` before Pytest to include concurrent approvals, cancellations, cleanup races and application restarts, then remove that environment variable. Vitest uses jsdom and mocked HTTP responses to test the role descriptions, navigation, and health indicator. The production build type-checks the app and writes static assets to `frontend/dist/`. Use `npm.cmd run test:watch` in `frontend/` for interactive frontend testing.
 
-For browser integration, start both applications with the demo settings above, refresh the seeded shelters and run `npm.cmd run test:browser` from `frontend/` with Google Chrome installed. The tests use loopback URLs, require mock AI and expect the seed fixtures. A successful run adds one cancelled synthetic request and its history, with the reserved beds restored. Screenshots and test diagnostics stay under ignored `data/phase5/`.
+With DynamoDB Local running and Chrome installed, run `npm.cmd run test:browser` from `frontend/` on Windows. The launcher provisions a unique temporary table and starts separate API and Vite servers on ports 8016 and 5186 with mock AI and simulated weather. It removes its own table in a finally block. Browser tests refuse to mutate the presentation API. Screenshots and diagnostics stay under ignored `data/phase6/`. On other platforms run the root virtual environment's Python with `-m scripts.browser_tests` from the repository root.
 
 ## Troubleshooting
 
@@ -264,7 +288,7 @@ For browser integration, start both applications with the demo settings above, r
 
 ## Scope and next steps
 
-See [architecture](docs/architecture.md) for the schema and approval boundaries. The [deployment plan](infrastructure/README.md) describes Python 3.12 x86-64 Lambda containers and Amazon ECR. Read [AGENTS.md](AGENTS.md) before contributing. Authenticated review, automated replanning, real-world assistance and deployment remain outside Phase 5.
+See [architecture](docs/architecture.md) for the schema and approval boundaries. The [deployment plan](infrastructure/README.md) describes Python 3.12 x86-64 Lambda containers and Amazon ECR. Read [AGENTS.md](AGENTS.md) before contributing. Authenticated review, real-world assistance and deployment remain outside Phase 6. The Simulation button reports the configured AI mode, weather source, shelter provenance, API connectivity and local database environment.
 
 ### AWS Winter Hacks 2026 disclosure
 

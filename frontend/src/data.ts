@@ -47,6 +47,9 @@ export type Booking = {
   created_at: string
 }
 export type Summary = {
+  unavailable_capacity: number
+  occupied_capacity: number
+  reserved_capacity: number
   total_capacity: number
   available_capacity: number
   available_volunteers: number
@@ -87,6 +90,7 @@ export type Plan = {
 }
 export type Proposal = Plan & { proposal_id: string; expires_at: string }
 export type Weather = {
+  cached?: boolean
   mode: string
   source: string
   available: boolean
@@ -114,6 +118,10 @@ export const states = [
   'CANCELLED',
 ]
 export const active = (r: Incident) => !['COMPLETED', 'CANCELLED'].includes(r.status)
+export const openBeds = (s: Site) => (s.status === 'OPEN' ? s.available_capacity : 0)
+export const count = (n: number) => n.toLocaleString('en-US')
+export const duration = (ms: number) =>
+  Math.abs(ms) >= 1000 ? (ms / 1000).toFixed(2) + ' s' : ms.toFixed(2) + ' ms'
 export const room = (s: Site) =>
   s.status === 'OPEN'
     ? s.available_capacity / s.total_capacity <= 0.2
@@ -138,10 +146,25 @@ export const when = (s: string) =>
 export const coord = (p: Point) => p.latitude.toFixed(3) + ', ' + p.longitude.toFixed(3)
 export const age = (s: string) => {
   const m = Math.max(0, Math.floor((Date.now() - Date.parse(s)) / 60000))
-  return m >= 1440 ? Math.floor(m / 1440) + 'd' : m >= 60 ? Math.floor(m / 60) + 'h' : m + 'm'
+  if (!Number.isFinite(m)) return 'Unknown'
+  return m >= 1440
+    ? Math.floor(m / 1440) + 'd'
+    : m >= 60
+      ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm'
+      : m + 'm'
 }
 export const needs = (r: Incident) =>
-  [...r.required_accessibility, ...r.required_facilities, ...r.vulnerability_factors]
+  [
+    ...r.required_accessibility,
+    ...r.required_facilities,
+    ...r.vulnerability_factors.filter(
+      (x) =>
+        !(
+          (x === 'no_blankets' && r.required_facilities.includes('blankets')) ||
+          (x === 'accessibility' && r.required_accessibility.length)
+        ),
+    ),
+  ]
     .map(label)
     .join(', ') || 'No needs specified'
 export function nearby(r: Point, sites: Site[]) {
@@ -165,6 +188,7 @@ export class APIError extends Error {
   constructor(
     public status: number,
     message: string,
+    public code?: string,
   ) {
     super(message)
   }
@@ -190,8 +214,12 @@ export async function api<T>(
     throw new APIError(0, 'Cannot reach the local API. Check the server and retry.')
   }
   const result = await res.json().catch(() => null)
-  if (!res.ok || !result)
-    throw new APIError(res.status, result?.error?.message || 'Service unavailable. Please retry.')
+  if (!res.ok || !result || typeof result !== 'object' || Array.isArray(result))
+    throw new APIError(
+      res.status,
+      result?.error?.message || 'Service unavailable. Please retry.',
+      result?.error?.code,
+    )
   return result
 }
 export async function all<T>(path: string) {
@@ -218,12 +246,25 @@ export async function loadCity(): Promise<City> {
     all<Booking>('allocations'),
     api<Summary>('dashboard/summary'),
   ])
+  if (
+    !summary.requests_by_status ||
+    ![
+      summary.occupied_capacity,
+      summary.available_capacity,
+      summary.unavailable_capacity,
+      summary.reserved_capacity,
+    ].every((n) => Number.isInteger(n) && n >= 0) ||
+    summary.occupied_capacity + summary.available_capacity + summary.unavailable_capacity !==
+      summary.total_capacity ||
+    summary.reserved_capacity > summary.occupied_capacity
+  )
+    throw new Error('Inventory could not be verified. Refresh the dashboard.')
   return { requests, shelters, volunteers, allocations, summary }
 }
 export const useProvider = () =>
   useQuery({
     queryKey: ['provider'],
-    queryFn: () => api<{ mode: string; weather_mode: string }>('ai/status'),
+    queryFn: () => api<{ mode: string; weather_mode: string; database: string }>('ai/status'),
   })
 export const Notify = createContext<(s: string) => void>(() => {})
 export function useOperation() {
@@ -245,7 +286,11 @@ export function useOperation() {
       }
     } catch (e) {
       setError(e instanceof Error ? e : new Error('Operation failed'))
-      if (e instanceof APIError && e.status === 409)
+      if (
+        e instanceof APIError &&
+        e.status === 409 &&
+        !['stale_proposal', 'capacity', 'ineligible', 'already_allocated'].includes(e.code || '')
+      )
         await client.invalidateQueries({ queryKey: ['city'] })
     } finally {
       lock.current = false

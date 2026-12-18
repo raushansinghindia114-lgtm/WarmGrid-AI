@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "lint": "eslint src",
-    "test:browser": "playwright test",
+    "test:browser": "cd .. && .venv\\Scripts\\python.exe -m scripts.browser_tests",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"

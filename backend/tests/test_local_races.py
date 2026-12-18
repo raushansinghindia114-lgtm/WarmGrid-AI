@@ -21,6 +21,7 @@ from app.reporting.review import approve
 from app.reporting.weather import WeatherService
 from app.repository import Store
 from app.reservations import Approval, Confirmation, cancel, confirm
+from app.services import dashboard
 from fastapi.testclient import TestClient
 
 pytestmark = pytest.mark.skipif(
@@ -99,7 +100,8 @@ def test_transactions(local, case, shelter_data, position):
         allocation = confirm(db, bodies[0], "first", settings).allocations[0]
         approval = Approval(reviewer_id=reviewer, human_approved=True)
         results = race(
-            settings, lambda session, i: cancel(session, allocation.id, approval, str(i))
+            settings,
+            lambda session, i: cancel(session, allocation.id, approval, str(i)),
         )
     elif case == "same_key":
         results = race(settings, lambda session, i: confirm(session, bodies[0], "retry", settings))
@@ -115,6 +117,12 @@ def test_transactions(local, case, shelter_data, position):
     reserved = sum(row.reserved_capacity for row in saved)
     assert reserved == (0 if case == "cancel" else 1)
     assert len(list(db.allocations.records())) == 1
+    summary = dashboard(db)
+    assert (
+        summary.total_capacity
+        == summary.occupied_capacity + summary.available_capacity + summary.unavailable_capacity
+    )
+    assert 0 <= summary.reserved_capacity <= summary.occupied_capacity
     assert len(list(db.events.records())) == (2 if case == "cancel" else 1)
     assert sum(r.status == "ALLOCATED" for r in db.requests.records()) == reserved
 
@@ -239,7 +247,11 @@ def test_simultaneous_report_approval(local, position, identical_key):
     results = race(
         settings,
         lambda session, i: approve(
-            body, "shared" if identical_key else str(i), session, settings, WeatherService()
+            body,
+            "shared" if identical_key else str(i),
+            session,
+            settings,
+            WeatherService(),
         ),
     )
     assert results.count(None) == (0 if identical_key else 1)
@@ -269,6 +281,18 @@ def test_demo_isolated(local, scenario, monkeypatch):
             assert (
                 data["revised"]["assignments"][0]["shelter_id"] != data["attempts"][0]["shelter_id"]
             )
+            review = {
+                "proposal_id": data["revised"]["proposal_id"],
+                "action": "approve",
+            }
+            assert client.post(path, json=review).status_code == 422
+            assert client.post(path, json={**review, "human_approved": 1}).status_code == 422
+            review["human_approved"] = True
+            result = client.post(path, json=review).json()
+            assert result["confirmed"] == 1
+            assert sum(s["available_capacity"] for s in result["shelters"]) == 0
+            assert client.post(path, json=review).json() == result
+            assert client.post(path, json={**review, "action": "reset"}).is_success
         assert not db.table.scan()["Items"]
         settings.warmgrid_env = "production"
         assert client.post(path).status_code == 403

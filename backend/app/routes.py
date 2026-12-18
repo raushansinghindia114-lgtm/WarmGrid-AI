@@ -26,6 +26,7 @@ from .models import (
     VolunteerPatch,
 )
 from .proposals import Preview, PreviewInput, preview
+from .replanning import ReplanInput, ReplanResult, replan
 from .repository import Store
 from .reservations import Approval, Confirmation, Outcome, cancel, confirm
 from .scenarios import Comparison, Scenario, compare
@@ -74,7 +75,10 @@ def health() -> HealthResponse:
 
 @router.get("/shelters", tags=["Shelters"])
 def list_shelters(
-    db: Database, status: ShelterStatus | None = None, limit: Limit = 25, cursor: Cursor = None
+    db: Database,
+    status: ShelterStatus | None = None,
+    limit: Limit = 25,
+    cursor: Cursor = None,
 ) -> Page[Shelter]:
     return db.shelters.page(limit, cursor, state=status)
 
@@ -129,7 +133,10 @@ def update_status(
 
 @router.get("/volunteers", tags=["Volunteers"])
 def list_volunteers(
-    db: Database, availability: bool | None = None, limit: Limit = 25, cursor: Cursor = None
+    db: Database,
+    availability: bool | None = None,
+    limit: Limit = 25,
+    cursor: Cursor = None,
 ) -> Page[Volunteer]:
     return db.volunteers.page(limit, cursor, state=availability)
 
@@ -181,6 +188,14 @@ IdempotencyKey = Annotated[
 def preview_allocations(body: PreviewInput, db: Database, request: Request) -> Preview:
     """Store a short-lived proposal without changing inventory or reserving beds."""
     return preview(db, body, request.app.state.settings)
+
+
+@router.post("/allocations/replan", tags=["Allocations"])
+def replan_allocations(
+    body: ReplanInput, db: Database, key: IdempotencyKey, request: Request
+) -> ReplanResult:
+    """Recheck one conflicted batch. No reservations are made or released."""
+    return replan(db, body, key, request.app.state.settings)
 
 
 @router.post("/allocations/confirm", tags=["Allocations"])

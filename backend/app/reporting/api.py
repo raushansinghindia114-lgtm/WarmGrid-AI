@@ -42,7 +42,9 @@ def allow_inference(request: Request, secret: str | None):
         or not compare_digest(secret.encode(), expected.get_secret_value().encode())
     ):
         raise DomainError(
-            "live_disabled", "Local live inference requires explicit authorization.", 403
+            "live_disabled",
+            "Local live inference requires explicit authorization.",
+            403,
         )
     with lock:
         at = monotonic()
@@ -119,6 +121,9 @@ def status(request: Request):
         "weather_mode": settings.weather_mode,
         "simulation_mode": True,
         "inference_access": "unverified",
+        "database": "local",
+        "browser_test": settings.warmgrid_env == "test"
+        and settings.dynamodb_table.startswith("warmgrid-e2e-"),
         "live_api_configured": bool(
             settings.bedrock_api_secret
             and settings.ai_mode == "live"

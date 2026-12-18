@@ -94,6 +94,19 @@ class Shelter(Located):
     status: ShelterStatus = ShelterStatus.OPEN
     last_updated: Timestamp = Field(default_factory=now)
 
+    @property
+    def open_beds(self) -> int:
+        return self.available_capacity if self.status == ShelterStatus.OPEN else 0
+
+    @property
+    def occupied_beds(self) -> int:
+        """Includes existing reservations, which already reduce physical free beds."""
+        return self.total_capacity - self.available_capacity
+
+    @property
+    def unavailable_beds(self) -> int:
+        return self.available_capacity - self.open_beds
+
     @model_validator(mode="after")
     def validate_capacity(self) -> Self:
         if self.available_capacity + self.reserved_capacity > self.total_capacity:
@@ -225,6 +238,9 @@ class Dashboard(Model):
     total_shelters: int
     total_capacity: int
     available_capacity: int
+    occupied_capacity: int
+    unavailable_capacity: int
+    reserved_capacity: int
     full_shelters: int
     total_requests: int
     requests_by_status: dict[RequestStatus, int]

@@ -6,11 +6,11 @@
 
 ## Access and paid verification
 
-From the repository root use the Python 3.12 environment in the [README](../README.md). Defaults use the local `warmgrid` AWS profile, `us-east-1` and `us.amazon.nova-micro-v1:0`. If the local session has expired, first renew it using the profile's sign-in method. These optional read-only checks query AWS without requesting generation.
+From the repository root use the Python 3.12 environment in the [README](../README.md). The project uses `warmgrid` and `ap-southeast-2`. Keep `AI_MODE=mock` during the demo. The legacy US profile is unverified for this project. Only use the following commands after selecting a compatible model and, where applicable, a permitted inference profile. If the local session has expired, first renew it using the profile's sign-in method. These optional read-only checks query AWS without requesting generation.
 
 ```powershell
-aws bedrock get-inference-profile --inference-profile-identifier us.amazon.nova-micro-v1:0 --profile warmgrid --region us-east-1 --query "[inferenceProfileId,status]"
-aws bedrock get-foundation-model-availability --model-id amazon.nova-micro-v1:0 --profile warmgrid --region us-east-1
+aws bedrock get-inference-profile --inference-profile-identifier $env:BEDROCK_MODEL_ID --profile warmgrid --region ap-southeast-2 --query "[inferenceProfileId,status]"
+aws bedrock get-foundation-model-availability --model-id amazon.nova-micro-v1:0 --profile warmgrid --region ap-southeast-2
 ```
 
 These checks need `bedrock:GetInferenceProfile` and `bedrock:GetFoundationModelAvailability` respectively. Check [model compatibility](https://docs.aws.amazon.com/nova/latest/userguide/what-is-nova.html). A listed or active profile cannot establish invocation permission. [Converse requires bedrock:InvokeModel](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html). Scope it to the selected inference profile and the underlying model resources in every destination Region required by the [profile policy](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html). Check organizational restrictions on those Regions. Use the Lambda execution role in a future deployment. No streaming, provisioning or administrative permissions are needed for the inference scripts.

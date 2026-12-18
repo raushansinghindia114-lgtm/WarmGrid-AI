@@ -15,7 +15,6 @@ import {
   MapPin,
   RefreshCw,
   CloudSun,
-  BookOpen,
   Radio,
   CheckCircle,
   MessageSquareText,
@@ -78,7 +77,7 @@ function Shell() {
     queryFn: () => api<Weather>('weather?latitude=28.61&longitude=77.21&confirmed=true'),
     refetchInterval: 600000,
   })
-  const w = sky.data
+  const w = sky.error ? undefined : sky.data
   useEffect(() => {
     open(false)
     window.scrollTo(0, 0)
@@ -117,10 +116,6 @@ function Shell() {
         ))}
       </nav>
       <div className="sidebottom">
-        <Link title="Prototype guide" to="/guide">
-          <BookOpen />
-          <span>Prototype guide</span>
-        </Link>
         <div
           className="signal"
           title={health.data?.status === 'ok' && !health.error ? 'API online' : 'API unavailable'}
@@ -176,10 +171,13 @@ function Shell() {
               <Menu />
             </button>
             <strong>{title}</strong>
-            <span className="sim">
-              <Radio />
-              Simulation
-            </span>
+            <Services
+              mode={provider.error ? undefined : provider.data?.mode}
+              database={provider.data?.database}
+              weather={w}
+              sources={d?.shelters.map((s) => s.data_source)}
+              online={health.data?.status === 'ok' && !health.error}
+            />
             <span className="spacer" />
             <span className="where">
               <MapPin />
@@ -276,5 +274,66 @@ export default function Workspace() {
         </Suspense>
       </BrowserRouter>
     </QueryClientProvider>
+  )
+}
+export function Services({
+  mode,
+  database,
+  weather: w,
+  sources,
+  online,
+}: {
+  mode?: string
+  database?: string
+  weather?: Weather
+  sources?: string[]
+  online: boolean
+}) {
+  const [visible, set] = useState(false)
+  const kinds = new Set(sources)
+  const items = {
+    'API connectivity': online ? 'Online' : 'Unavailable',
+    'AI provider':
+      mode === 'mock'
+        ? 'Simulated · fixtures'
+        : mode === 'manual'
+          ? 'Manual'
+          : mode === 'live'
+            ? 'Bedrock configured · unverified'
+            : 'Unknown',
+    Weather: !w?.available
+      ? 'Unavailable'
+      : w.mode === 'simulated'
+        ? 'Simulated'
+        : w.cached
+          ? 'Cached · Open-Meteo'
+          : 'Live · Open-Meteo',
+    'Shelter data': !kinds.size
+      ? 'No records'
+      : kinds.size > 1
+        ? 'Mixed'
+        : kinds.has('SIMULATED')
+          ? 'Synthetic'
+          : 'Imported',
+    Database: database === 'local' ? 'Local' : 'Unknown',
+  }
+  return (
+    <>
+      <button className="sim" aria-label="Simulation service status" onClick={() => set(true)}>
+        <Radio />
+        Simulation
+      </button>
+      {visible && (
+        <Dialog title="Service status" close={() => set(false)}>
+          {Object.entries(items).map(([k, v]) => (
+            <div className="bar bare" key={k}>
+              <span>{k}</span>
+              <b>{v}</b>
+            </div>
+          ))}
+          <small>Simulated coordinator · No live dispatch</small>
+        </Dialog>
+      )}
+    </>
   )
 }

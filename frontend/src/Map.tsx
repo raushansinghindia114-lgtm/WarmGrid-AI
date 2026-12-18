@@ -12,6 +12,7 @@ import {
   type Pair,
   priorities,
   room,
+  openBeds,
   available,
   needs,
   active,
@@ -46,10 +47,12 @@ export function markers(c: City) {
       point: pos(s),
       details: [
         s.address,
-        s.available_capacity +
+        openBeds(s) +
           ' / ' +
           s.total_capacity +
-          ' beds free · ' +
+          ' available · ' +
+          (s.available_capacity - openBeds(s)) +
+          ' unavailable · ' +
           pct(1 - s.available_capacity / s.total_capacity) +
           ' occupied',
         'Facilities · ' + (s.facilities.join(', ') || 'None listed'),
@@ -190,9 +193,11 @@ function Base() {
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
         url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-        eventHandlers={{ tileerror: () => failed(true) }}
+        eventHandlers={{ tileerror: () => failed(true), loading: () => failed(false) }}
       />
-      {fail && <span className="tileError">Some tiles unavailable · markers still active</span>}
+      {fail && (
+        <span className="tileError">Map tiles unavailable · zoom or reset the view to retry</span>
+      )}
     </>
   )
 }
@@ -342,7 +347,8 @@ export function CityMap({
           'Limited',
           'Full',
           'Closed',
-          ...(small || pairs ? ['Requests'] : ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'Volunteer']),
+          ...priorities,
+          ...(small || pairs ? [] : ['Volunteer']),
         ].map((k) => (
           <span key={k}>
             <i
@@ -350,6 +356,7 @@ export function CityMap({
               style={{ background: colors[k] || '#db4950' }}
             />
             {label(k)}
+            {k === 'CRITICAL' ? ' request' : ''}
           </span>
         ))}
         {pairs && <strong>Proposed straight lines · no road routing</strong>}

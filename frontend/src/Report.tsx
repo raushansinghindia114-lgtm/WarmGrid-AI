@@ -115,7 +115,13 @@ export function Forecast({ weather: w }: { weather: Weather }) {
     return <p>Weather unavailable · {label(w.reason || 'offline')}. No priority deduction.</p>
   return (
     <div className="stack">
-      <h3>{w.mode === 'live' ? 'Open-Meteo · live' : 'Simulated forecast'}</h3>
+      <h3>
+        {w.mode === 'live'
+          ? w.cached
+            ? 'Open-Meteo · cached'
+            : 'Open-Meteo · live'
+          : 'Simulated forecast'}
+      </h3>
       <Stats
         items={{
           Temperature: c.temperature_c + '°C',
@@ -205,6 +211,7 @@ export default function Report({ mode }: { mode?: string }) {
         },
         key,
       )
+      if (!r.request_id) throw new Error('Approval could not be verified. Retry with the same details.')
       done(r.request_id)
       open(false)
     }, 'Reviewed request created')
@@ -234,7 +241,7 @@ export default function Report({ mode }: { mode?: string }) {
           {mode === 'mock'
             ? 'Simulated AI'
             : mode === 'live'
-              ? 'Live provider · manual entry only'
+              ? 'Bedrock unverified · manual entry'
               : 'Manual mode'}
         </span>
       </div>

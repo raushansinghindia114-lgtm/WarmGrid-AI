@@ -1,6 +1,6 @@
 # WarmGrid AI architecture
 
-## Phase 5 local runtime
+## Phase 6 local runtime
 
 The React dashboard opens on the simulation. The shell, guide and recorded analytics remain usable during an API outage. FastAPI additionally exposes versioned simulation endpoints backed by DynamoDB Local. Only the separate report importer contacts DUSIB. No cloud resources are required.
 
@@ -40,7 +40,7 @@ flowchart LR
 
 ### Isolated demonstrations and measurements
 
-Demo Lab calls the bounded benchmark and synthetic multilingual endpoints only on interaction. The new transaction endpoint checks loopback and non-production mode, limits work to one run per process, creates a private random DynamoDB Local table and deletes it after the scenario. The last-bed case synchronizes independent stores immediately before commit. The stale case changes a shelter revision, tries approval and generates a separate preview. Neither path retries a reservation automatically.
+Demo Lab calls the bounded benchmark and synthetic multilingual endpoints only on interaction. The new transaction endpoint checks loopback and non-production mode, limits work to one run per process, creates a private random DynamoDB Local table and deletes it after the race. The stale scenario keeps a single pending tabletop exercise per server process until reset, a new run or expiry. Approval targets the exact replacement ID and reuses a stable simulated reviewer and receipt for retries. No client may specify a table. Restarting this local worker loses the exercise and can leave its temporary table behind. The last-bed case synchronizes independent stores immediately before commit. The stale case changes a shelter revision, tries approval and generates a separate preview. Neither path retries a reservation automatically.
 
 Analytics bundles the measured rows from [results.json](benchmarks/results.json), the structured counterpart of [results.csv](benchmarks/results.csv). Workload and scenario selectors pair strategies by key. People counts, rates, latency, distance, violations and solver outcomes come from the recorded runs. Timings are single observations. No benchmark or inference runs on page load. Failed provider calls and mock results cannot establish live model accuracy.
 
@@ -52,7 +52,7 @@ Analytics bundles the measured rows from [results.json](benchmarks/results.json)
 | --- | --- | --- |
 | `WARMGRID_ENV` | `development` | Validated environment label, also accepts `test` and `production` |
 | `AWS_PROFILE` | `warmgrid` | Local SDK profile or an empty in-memory profile of that name |
-| `AWS_REGION` | `us-east-1` | Region selected for boto3 |
+| `AWS_REGION` | `ap-southeast-2` | Project region selected for boto3 |
 | `DYNAMODB_ENDPOINT_URL` | `http://127.0.0.1:8001` | Only loopback HTTP endpoints are accepted |
 | `DYNAMODB_TABLE` | `warmgrid-local` | Table shared by domain records, proposals and retry receipts |
 | `PROPOSAL_TTL_SECONDS` | `600` | Preview lifetime in seconds, from 1 to 3,600 |
@@ -61,7 +61,7 @@ Loading FastAPI creates no tables or clients. The data routes use a request-scop
 
 ## Local data model
 
-The CLI verifies or creates a single table. Every record uses string keys `kind` and `id`. The latter is a canonical UUID. For domain records and receipts, `payload` is the model's JSON representation including the source label. This preserves timestamps and numeric values through Pydantic without relying on boto3 float serialization. The private `revision` is a fresh UUID after every write.
+The CLI verifies or creates a single table. Every record uses string keys `kind` and `id`. Domain IDs are canonical UUIDs. For domain records and receipts, `payload` is the model's JSON representation including the source label. This preserves timestamps and numeric values through Pydantic without relying on boto3 float serialization. The private `revision` is a fresh UUID after every write.
 
 | Partition key `kind` | Sort key | `by_state` index partition `bucket` |
 | --- | --- | --- |
@@ -71,14 +71,19 @@ The CLI verifies or creates a single table. Every record uses string keys `kind`
 | Allocation | Recommendation UUID | `Allocation#<status>` |
 | AuditEvent | Event UUID | Omitted from the index |
 | Receipt | UUID derived from simulated reviewer and key | Omitted from the index |
+| Replan | SHA-256 of comparison retry key | No index. Short-lived replay response and input fingerprint |
 | ReportReceipt | UUID derived from simulated reviewer and report retry key | Omitted from the index |
 | Proposal | Proposal UUID | Omitted from the index |
 
 Proposal rows have their own compact format. The sort key `id` holds the API's `proposal_id`. Other attributes are `strategy`, UTC `created_at`, numeric `expires_at`, `status` and `pairs`. Each entry in the JSON string `pairs` contains only request and shelter UUIDs and their two observed revision UUIDs. No location, description, capacity, solver output or reviewer identity is copied. The repository bounds proposals at 1,000 assignments and the encoded field at 320 KiB, leaving space for the fixed fields and names within the [DynamoDB item size limit](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Constraints.html).
 
-The initialization CLI enables [DynamoDB TTL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html) on `expires_at` in Unix seconds. It refuses a conflicting TTL policy. Only proposals carry this attribute. Deletion is asynchronous, so the application rejects expired proposals on read and checks the deadline again when constructing the transaction. Expiry never releases beds or removes a receipt.
+The initialization CLI enables [DynamoDB TTL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html) on `expires_at` in Unix seconds. It refuses a conflicting TTL policy. Proposals and comparison receipts carry this attribute. Deletion is asynchronous, so the application rejects expired proposals on read and checks the deadline again when constructing the transaction. Proposal expiry never releases beds or removes a reservation receipt.
 
 The global secondary index sorts by `id` and projects all fields. Base reads use strong consistency. Indexed results may lag recent writes. Queries resume after the previous page's final UUID, and the repository reads one extra matching item to determine whether a cursor is needed. It filters priority and recommendation references while traversing paginated results. Keep filters unchanged between pages. The sort order is UUID order, independent of creation time.
+
+**Capacity accounting.** Each shelter stores physical capacity and physical free beds. Its occupied count is total minus free and already includes the reserved subset. Available means physical free at an OPEN site. Unavailable means free at a closed site. A full site has zero free. The summary guarantees total = occupied including reserved + available + unavailable. A closed site can have both occupied and unavailable beds. Cancelling while closed credits physical free beds but leaves them unavailable. Freshness and mandatory group needs are further eligibility checks. Recorded solver utilization measures the fraction of initially open beds used by that plan, independently of physical occupancy.
+
+The old summary excluded 26 free beds at closed Shahdara and 31 at closed Dwarka while the chart subtracted all free beds from total. The missing category was unavailable capacity. Counts now come from the API summary, and directory rows, charts and map popups show the distinction.
 
 The dashboard aggregates paginated base queries for the small demo inventory. Total capacity includes closed shelters. Available capacity includes only open shelters. Volunteer availability in the summary also requires spare workload. Recommendations count only RECOMMENDED allocations. Preview metadata stays outside dashboard counts. These reads do not form an atomic snapshot. The small number of partition keys, application-side secondary filters and full inventory aggregation need a scale review before production.
 
@@ -126,7 +131,7 @@ The [report importer](../scripts/import_dusib.py) preserves historical observati
 
 - Pytest uses HTTPX's ASGI transport to exercise the health contract without a socket. Settings tests isolate environment variables and use a credential-free test file. Moto tests cover persistence, conflicts, pagination, approval checks and dashboard aggregation. The importer uses offline HTML fixtures in tests.
 - Vitest and Testing Library render the page in jsdom with controlled responses. Tests cover the prototype notice, roles, navigation, API success, invalid responses, and network failure.
-- Playwright drives the local review, reservation and cancellation journey, compares inventory before and after, exercises isolated scenarios and checks responsive navigation. The conflict UI test intercepts confirmation with HTTP 409. The stale demo exercises actual revision rejection.
+- Playwright drives the local review, reservation and cancellation journey, compares inventory before and after, exercises isolated scenarios and checks responsive navigation. The suite covers an intercepted HTTP 409 and a real shelter edit after preview. It verifies that the alternative remains unreserved until approval. The test server uses a fresh loopback table. See [clean simulation setup](../README.md#prepare-a-clean-presentation).
 - `scripts/smoke.ps1` verifies both HTTP paths and the Vite entry page against running processes. See [local setup](../README.md#local-setup).
 
 ## Proposed architecture for later phases
@@ -175,9 +180,13 @@ The DynamoDB Local suite synchronizes competing writes for one remaining bed, du
 
 ### Data provenance and privacy
 
-Phase 5 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
+Phase 6 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
 
 Collect the minimum necessary data. Exclude names, exact locations, free-text reports, access tokens, and contact details from general logs. Design redaction and review before sending any data to an AI provider.
+
+### Deployment prerequisites
+
+Keep simulation, demo and browser-test routes isolated. Add authenticated reviewer identity and authorization, validate routing and region restrictions, verify provider access separately, and agree retention, rate limits, observability and map tile capacity before serving real traffic. Pending replacement recommendations still require fresh human approval. See [conflict recovery](allocation-engine.md#conflict-aware-replanning).
 
 ### Future AWS deployment
 

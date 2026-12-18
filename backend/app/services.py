@@ -54,7 +54,8 @@ def available(volunteer: Volunteer) -> bool:
 def validate_transition(request: AssistanceRequest, change: StatusChange) -> None:
     if change.status not in TRANSITIONS[request.status]:
         raise DomainError(
-            "invalid_transition", f"Cannot move from {request.status} to {change.status}."
+            "invalid_transition",
+            f"Cannot move from {request.status} to {change.status}.",
         )
 
 
@@ -91,7 +92,9 @@ def change_status(
             raise DomainError("unavailable", "Volunteer cannot accept this request.")
         updated, proposal, event = reserve(request, shelter, settings, allocation=proposal)
         store.transition(
-            [(updated, revision), (proposal, version), (shelter, sv)], event, [(volunteer, vv)]
+            [(updated, revision), (proposal, version), (shelter, sv)],
+            event,
+            [(volunteer, vv)],
         )
         return updated
 
@@ -122,9 +125,10 @@ def dashboard(store: Store) -> Dashboard:
     return Dashboard(
         total_shelters=len(shelters),
         total_capacity=sum(s.total_capacity for s in shelters),
-        available_capacity=sum(
-            s.available_capacity for s in shelters if s.status == ShelterStatus.OPEN
-        ),
+        available_capacity=sum(s.open_beds for s in shelters),
+        unavailable_capacity=sum(s.unavailable_beds for s in shelters),
+        occupied_capacity=sum(s.occupied_beds for s in shelters),
+        reserved_capacity=sum(s.reserved_capacity for s in shelters),
         full_shelters=sum(s.status == ShelterStatus.FULL for s in shelters),
         total_requests=counts.total(),
         requests_by_status={state: counts[state] for state in State},

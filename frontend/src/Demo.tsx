@@ -1,6 +1,16 @@
 import { useState } from 'react'
 import { FlaskConical, RotateCcw, Users, House } from 'lucide-react'
-import { api, type Plan, type Site, pct, label, short, useOperation } from './data'
+import {
+  duration,
+  type Proposal,
+  api,
+  type Plan,
+  type Site,
+  pct,
+  label,
+  short,
+  useOperation,
+} from './data'
 import { type Analysis, languages, samples, Workflow } from './Report'
 import { Stats, ErrorBox, Empty } from './ui'
 type PairPlans = { greedy: Plan; optimized: Plan }
@@ -8,7 +18,9 @@ type Race = {
   attempts: { request_id: string; shelter_id: string; result: string }[]
   shelters: Site[]
   confirmed: number
-  revised: Plan | null
+  original: Proposal | null
+  revised: Proposal | null
+  replanning_ms: number
 }
 function Diagram({ plan, title }: { plan?: Plan; title: string }) {
   const ids = plan ? Object.keys(plan.remaining_capacities).sort() : []
@@ -21,10 +33,23 @@ function Diagram({ plan, title }: { plan?: Plan; title: string }) {
       <div className="diagram">
         <div>
           {[2, 4].map((n, i) => (
-            <div className="node" key={n}>
+            <div
+              className={
+                'node ' +
+                (plan
+                  ? plan.assignments.some((a) => a.people_count === n)
+                    ? 'matched'
+                    : 'unmatched'
+                  : '')
+              }
+              key={n}
+            >
               <Users />
               <strong>Group {i + 1}</strong>
               {n} people
+              {plan && !plan.assignments.some((a) => a.people_count === n) && (
+                <b>{n === 4 ? 'Family awaiting beds' : 'Awaiting beds'}</b>
+              )}
             </div>
           ))}
         </div>
@@ -59,7 +84,9 @@ function Diagram({ plan, title }: { plan?: Plan; title: string }) {
                   />
                 ))}
               </div>
-              {plan ? plan.remaining_capacities[ids[i]] : n} beds free
+              <b>
+                {plan ? plan.remaining_capacities[ids[i]] : n} of {n} free
+              </b>
             </div>
           ))}
         </div>
@@ -68,12 +95,14 @@ function Diagram({ plan, title }: { plan?: Plan; title: string }) {
         <>
           <Stats
             items={{
-              Accommodated: plan.allocated_people + ' / ' + plan.total_people,
+              Accommodated: (
+                <strong className="served">{plan.allocated_people + ' / ' + plan.total_people}</strong>
+              ),
               Unplaced: plan.unallocated_people,
             }}
           />
           <small>
-            {plan.solver_status} · {plan.execution_time_ms.toFixed(2)} ms · {plan.capacity_violations}{' '}
+            {plan.solver_status} · {duration(plan.execution_time_ms)} · {plan.capacity_violations}{' '}
             capacity violations
           </small>
         </>
@@ -250,6 +279,26 @@ function Languages() {
 function Transaction({ stale }: { stale: boolean }) {
   const [data, set] = useState<Race>(),
     op = useOperation()
+  async function respond(action: 'approve' | 'reset') {
+    const proposal_id = data?.revised?.proposal_id
+    if (!proposal_id) {
+      set(undefined)
+      op.clear()
+      return
+    }
+    await op.run(async () => {
+      const result = await api<Pick<Race, 'shelters' | 'confirmed'>>('demo/transactions/stale', {
+        action,
+        proposal_id,
+        ...(action === 'approve' ? { human_approved: true } : {}),
+      })
+      if (action === 'approve' && data) {
+        if (result.confirmed !== 1 || !Array.isArray(result.shelters))
+          throw new Error('Could not verify the demonstration. Run it again.')
+        set({ ...data, ...result })
+      } else set(undefined)
+    })
+  }
   const site = (id: string) => data?.shelters.find((s) => s.id === id)
   return (
     <section className="panel pad stack">
@@ -272,19 +321,48 @@ function Transaction({ stale }: { stale: boolean }) {
         >
           {op.pending ? 'Running transactions…' : stale ? 'Run stale proposal' : 'Race for last bed'}
         </button>
-        <button
-          disabled={op.pending}
-          onClick={() => {
-            op.clear()
-            set(undefined)
-          }}
-        >
-          Reset
+        <button disabled={op.pending} onClick={() => respond('reset')}>
+          Reset Simulation
         </button>
       </div>
       <ErrorBox error={op.error} />
       {data && (
         <>
+          {stale && data.original && data.revised && (
+            <ol className="timeline">
+              <li>
+                Initial preview
+                <b>
+                  {site(data.attempts[0].shelter_id)?.name} · {data.original.assignments[0].people_count}{' '}
+                  bed
+                </b>
+              </li>
+              <li>
+                Inventory changed
+                <b>
+                  {site(data.attempts[0].shelter_id)?.status} ·{' '}
+                  {site(data.attempts[0].shelter_id)?.available_capacity} available
+                </b>
+              </li>
+              <li>
+                Approval attempt<b>{label(data.attempts[0].result)}</b>
+              </li>
+              <li>
+                Replanned<b>{duration(data.replanning_ms)}</b>
+              </li>
+              <li>
+                Human review
+                <b>
+                  {data.confirmed
+                    ? 'Approved'
+                    : data.revised.assignments.length
+                      ? 'Awaiting approval'
+                      : 'No eligible shelter'}
+                </b>
+              </li>
+            </ol>
+          )}
+
           <div className="duo">
             {data.attempts.map((a, i) => (
               <div key={a.request_id} className="node">
@@ -319,6 +397,24 @@ function Transaction({ stale }: { stale: boolean }) {
               ),
             }}
           />
+          {stale &&
+            !!data.revised?.assignments.length &&
+            (data.confirmed ? (
+              <div className="notice">
+                <b>Replacement confirmed</b> · {site(data.revised.assignments[0].shelter_id)?.name} ·
+                Isolated simulation
+              </div>
+            ) : (
+              <div className="actions">
+                <button className="primary" disabled={op.pending} onClick={() => respond('approve')}>
+                  Approve alternative
+                </button>
+                <small>
+                  Reserve one bed at {site(data.revised.assignments[0].shelter_id)?.name} in this
+                  simulation only.
+                </small>
+              </div>
+            ))}
           {!stale && data.confirmed === 1 && data.shelters[0].available_capacity === 0 && (
             <div className="notice">One reservation committed. No double booking.</div>
           )}

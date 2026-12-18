@@ -1,6 +1,6 @@
 # Intelligent shelter allocation
 
-**SIMULATED · Phase 3.1.** This local service helps a reviewer compare shelter placements. It cannot dispatch volunteers, verify a real reviewer or accept sensitive records. A suggestion holds no inventory. Only a successful reservation transaction changes availability.
+**SIMULATED · Phase 6.** This local service helps a reviewer compare shelter placements. It cannot dispatch volunteers, verify a real reviewer or accept sensitive records. A suggestion holds no inventory. Only a successful reservation transaction changes availability.
 
 ## Inputs and eligibility
 
@@ -72,6 +72,16 @@ With R requests, S shelters and E eligible pairs, sorting costs O(R log R + S lo
 The default lifetime is ten minutes. The server checks the UTC deadline on a strongly consistent read and again just before submitting the transaction. Missing and expired proposals return 409 even when TTL deletion is delayed. That last time check uses the application clock, so workers need synchronized clocks. Receipt replay takes precedence over expiry. See the [storage layout](architecture.md#local-data-model).
 
 The approval flag records a simulated decision. It provides no identity verification. Protect reviewer identity and access and decide receipt retention before distributed use. Current reads for metrics and active approvals traverse local datasets. They are not consistent snapshots across partitions. Only the conditional write establishes the reservation.
+
+## Conflict-aware replanning
+
+After a failed confirmation for changed resources, exhausted capacity, ineligibility or a competing reservation, the UI makes one comparison attempt for the rejected selection. The selected preview also triggers one attempt on expiry. Replanning is event-driven while the view is open. It never moves a confirmed group or automatically commits. No background worker watches inventory.
+
+`POST /api/v1/allocations/replan` requires an `Idempotency-Key` and an object with `previous_proposal_id` and `previous`, a list of 1–20 distinct placements containing `request_id`, `shelter_id` and `distance_km`. The original distance is client display history because proposal storage deliberately omits it. Existing snapshot pairs must match. After TTL deletion historical labels are unverified and used only for comparison. All solver inputs come from versioned base reads. The service reuses eligibility, CP-SAT and greedy fallback without changing objectives. A failed atomic batch is evaluated together, including any members still eligible at their original site.
+
+The response includes affected IDs, the original and replacement IDs, reasons, distances, current availability, the new plan and a human approval flag. Latency measures the lookup and calculation before publication. If no group fits, the replacement ID is null and no confirmable snapshot is stored. Requests stay in their current states for review. A short-lived retry receipt publishes atomically with the new proposal, replaying the same result for identical requests. It expires one hour after the comparison proposal. Different inputs with the same key conflict. Concurrent callers can compute independently but only one result is published for that key.
+
+The comparison can become stale immediately. A request sequence guard and pending controls prevent late display updates. Review the comparison and approve the replacement separately via the normal confirmation endpoint. Replacements never trigger another automatic expiry cycle. A new explicit approval can encounter its own conflict. For a failed comparison, an expired replacement, an already consumed selection or an expired batch above 20, refresh and recompute manually. Reviewer identity and key scoping need authentication before deployment.
 
 ## Reproduce locally
 

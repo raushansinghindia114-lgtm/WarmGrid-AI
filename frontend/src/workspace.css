@@ -523,7 +523,7 @@
   color: #77869c;
 }
 .queueRow p {
-  white-space: nowrap;
+  white-space: normal;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -851,7 +851,7 @@
   margin-top: 3px;
 }
 .choices {
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
   max-height: 225px;
   overflow: auto;
 }
@@ -1276,5 +1276,194 @@
   .wg * {
     transition: none !important;
     animation: none !important;
+  }
+}
+.wg .appHeader button.sim {
+  min-height: 30px;
+  background: #fff5dc;
+  color: #854d0e;
+  font-size: 12px;
+  border: 1px solid #fde4a2;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 18px;
+}
+.wg .appHeader button.sim:hover {
+  background: #fde9b9;
+}
+.wg .warning {
+  background: #fff9ec;
+  border: 1px solid #f5d28a;
+  border-left: 4px solid #d97706;
+  border-radius: 12px;
+  padding: 18px;
+  gap: 12px;
+}
+.wg .warning h2 {
+  color: #854d0e;
+}
+.comparison {
+  background: white;
+  border-radius: 8px;
+  padding: 14px;
+  border: 1px solid #f4e6c7;
+}
+.comparison .duo {
+  margin-top: 10px;
+}
+.comparison .duo div:last-child b {
+  color: #0f766e;
+}
+.wg summary {
+  cursor: pointer;
+  color: var(--teal);
+  font-weight: 650;
+}
+.wg details[open] summary {
+  margin-bottom: 12px;
+}
+.wg .choices label {
+  font-size: 13px;
+}
+.wg .choices small,
+.wg .queueRow p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #465873;
+}
+.wg .queueRow strong {
+  font-size: 14px;
+}
+.wg .queueRow small {
+  white-space: nowrap;
+}
+.wg .item h2 {
+  margin-bottom: 6px;
+}
+.wg .item p {
+  margin-bottom: 5px;
+}
+.wg .item small {
+  margin-top: 6px;
+}
+.wg .item button.primary {
+  min-height: 42px;
+  padding-inline: 21px;
+}
+.inventory {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 15px;
+  margin-bottom: 16px;
+}
+.inventory b {
+  flex-basis: 100%;
+}
+.inventory span {
+  font-size: 12px;
+  color: #42526a;
+}
+.inventory span:before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  background: #0d9488;
+  border-radius: 2px;
+  margin-right: 5px;
+}
+.inventory span:nth-of-type(2):before {
+  background: #ccece9;
+}
+.inventory span:nth-of-type(3):before {
+  background: #94a3b8;
+}
+.wg .matched {
+  background: #ebfaf6;
+  color: #0f665e;
+  border-color: #a5e3d6;
+}
+.wg .unmatched {
+  background: #fffaed;
+  color: #92400e;
+  border-color: #f5cc87;
+}
+.wg .unmatched svg {
+  color: #a4510d;
+}
+.served {
+  font-size: 22px;
+  color: var(--teal);
+}
+.timeline {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(147px, 1fr));
+  list-style: none;
+  counter-reset: step;
+}
+.timeline li {
+  padding: 12px;
+  color: #475569;
+  font-size: 12px;
+  border-top: 3px solid #14b8a6;
+  background: #f8fafc;
+  counter-increment: step;
+}
+.timeline li:before {
+  content: counter(step) ' · ';
+  font-weight: 700;
+}
+.timeline li b {
+  display: block;
+  color: var(--ink);
+  margin-top: 6px;
+  font-size: 13px;
+}
+.timeline li:nth-child(2),
+.timeline li:nth-child(3) {
+  border-color: #d97706;
+}
+.wg .legend span {
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .wg .appHeader button.sim {
+    font-size: 10px;
+  }
+  .wg .warning {
+    padding: 12px;
+  }
+  .wg .queueRow strong {
+    font-size: 13px;
+  }
+  .wg .timeline {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.wg .choices small {
+  font-size: 11.5px;
+}
+.wg .choices label {
+  min-width: 0;
+}
+.wg .choices .tag {
+  flex-shrink: 0;
+}
+.wg .choices span {
+  min-width: 0;
+}
+.wg .legend {
+  gap: 10px;
+}
+.wg .legend span {
+  font-size: 11px;
+}
+@media (max-width: 600px) {
+  .wg .choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wg .legend span {
+    font-size: 10.5px;
   }
 }

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ChevronRight, MapPin, Search } from 'lucide-react'
 import {
+  openBeds,
   type Site,
   type Person,
   type City,
@@ -55,7 +56,7 @@ export function filterRows(rows: Row[], text: string, filter: string, extra: str
           ? priorities.indexOf(a.priority) - priorities.indexOf(b.priority)
           : a.created_at.localeCompare(b.created_at) * (sort === 'Oldest' ? 1 : -1)
       if ('available_capacity' in a && 'available_capacity' in b && sort === 'Free beds')
-        return b.available_capacity - a.available_capacity
+        return openBeds(b) - openBeds(a)
       return title(a).localeCompare(title(b))
     })
 }
@@ -76,7 +77,7 @@ export default function Directory({ city, kind }: { city: City; kind: Kind }) {
   const headings = req
     ? ['Request', 'Priority', 'People', 'Location estimate', 'Waiting', 'Status']
     : site
-      ? ['Shelter', 'Free beds', 'Occupancy', 'Access', 'Updated', 'Status']
+      ? ['Shelter', 'Available beds', 'Occupancy', 'Access', 'Updated', 'Status']
       : ['Volunteer', 'Location', 'Active', 'Maximum', 'Remaining', 'Status']
   return (
     <div className="stack">
@@ -170,7 +171,8 @@ export default function Directory({ city, kind }: { city: City; kind: Kind }) {
                   ) : 'available_capacity' in r ? (
                     <>
                       <td>
-                        {r.available_capacity} / {r.total_capacity}
+                        {openBeds(r)} / {r.total_capacity}
+                        {r.status === 'CLOSED' && <small>{r.available_capacity} unavailable</small>}
                       </td>
                       <td>
                         {pct(1 - r.available_capacity / r.total_capacity)}
@@ -281,6 +283,9 @@ function Details({ row: r, city, close }: { row: Row; city: City; close: () => v
           <Stats
             items={{
               'Total beds': r.total_capacity,
+              Available: openBeds(r),
+              Unavailable: r.available_capacity - openBeds(r),
+              'Occupied incl. reserved': r.total_capacity - r.available_capacity,
               Reserved: r.reserved_capacity,
               Facilities: r.facilities.join(', ') || '—',
               Accessibility: r.accessibility.join(', ') || '—',
@@ -310,7 +315,8 @@ function Details({ row: r, city, close }: { row: Row; city: City; close: () => v
               </select>
             </label>
             <small>
-              Full requires zero beds. Open requires at least one. Reserved beds remain protected.
+              Closed shelters keep free beds unavailable. Full requires zero beds. Open requires at least
+              one. Reserved beds remain protected.
             </small>
             <button
               className="primary"

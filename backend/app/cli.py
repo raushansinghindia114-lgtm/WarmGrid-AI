@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from uuid import uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
 
@@ -13,11 +14,32 @@ from .repository import Store
 from .seed import fixtures, seed
 
 
+def reset_simulation(settings: Settings) -> dict:
+    """Rotate to a fresh simulation. Never truncate or mutate the previous table."""
+    if settings.warmgrid_env == "production":
+        raise RuntimeError("Simulation reset disabled")
+    # Revalidate the loopback restriction even for copied settings.
+    config = Settings.model_validate(
+        {
+            **settings.model_dump(),
+            "dynamodb_table": f"warmgrid-simulation-{uuid4().hex}",
+        }
+    )
+    table = connect(config)
+    initialize(table)
+    return {"table": table.name, **seed(Store(table), observed_at=now())}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Manage WarmGrid DynamoDB Local")
-    parser.add_argument("command", choices=["init", "seed", "refresh-simulation"])
+    parser.add_argument(
+        "command", choices=["init", "seed", "refresh-simulation", "reset-simulation"]
+    )
     args = parser.parse_args()
     try:
+        if args.command == "reset-simulation":
+            print(json.dumps(reset_simulation(Settings())))
+            return 0
         table = connect(Settings())
         if args.command == "init":
             initialize(table)
@@ -35,7 +57,10 @@ def main() -> int:
                     refreshed += 1
             print(json.dumps({"simulated_shelters_refreshed": refreshed}))
     except (BotoCoreError, ClientError, RuntimeError) as exc:
-        print(f"{type(exc).__name__}: check DynamoDB Local and table schema.", file=sys.stderr)
+        print(
+            f"{type(exc).__name__}: check DynamoDB Local and table schema.",
+            file=sys.stderr,
+        )
         return 1
     return 0
 

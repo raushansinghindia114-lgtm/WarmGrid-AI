@@ -15,7 +15,7 @@ class Settings(BaseSettings):
 
     warmgrid_env: Literal["development", "test", "production"] = "development"
     aws_profile: str = Field(default="warmgrid", min_length=1)
-    aws_region: str = Field(default="us-east-1", min_length=1)
+    aws_region: str = Field(default="ap-southeast-2", min_length=1)
     ai_mode: Literal["manual", "mock", "live"] = "manual"
     bedrock_model_id: str = Field(default="us.amazon.nova-micro-v1:0", min_length=1, max_length=512)
     bedrock_api_secret: SecretStr | None = Field(default=None, min_length=32)

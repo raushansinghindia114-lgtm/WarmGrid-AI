@@ -23,6 +23,13 @@ class Preview(Plan):
 
 
 def preview(store: Store, body: PreviewInput, settings: Settings) -> Preview:
+    result, snapshot, _, _, _ = build_preview(store, body, settings)
+    store.proposals.create(snapshot)
+    return result
+
+
+def build_preview(store: Store, body: PreviewInput, settings: Settings):
+    """Use the same versioned inputs for the plan, comparison and confirmation."""
     ids = set(body.request_ids or [])
     if len(ids) != len(body.request_ids or []):
         raise DomainError("duplicate_request", "Supply unique request IDs.", 422)
@@ -63,5 +70,5 @@ def preview(store: Store, body: PreviewInput, settings: Settings) -> Preview:
             for a in result.assignments
         ),
     )
-    store.proposals.create(snapshot)
-    return Preview(**result.model_dump(), proposal_id=snapshot.id, expires_at=snapshot.expiry)
+    response = Preview(**result.model_dump(), proposal_id=snapshot.id, expires_at=snapshot.expiry)
+    return response, snapshot, requests, shelters, active

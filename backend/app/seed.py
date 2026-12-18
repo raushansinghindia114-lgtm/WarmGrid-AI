@@ -9,12 +9,14 @@ from .errors import Duplicate
 from .models import (
     Allocation,
     AssistanceRequest,
-    Priority,
     RequestStatus,
     Shelter,
     ShelterStatus,
     Volunteer,
 )
+from .reporting.contracts import Facts
+from .reporting.priority import assess
+from .reporting.weather import Weather
 from .repository import Store
 
 # Approximate neighborhood anchors, never shelter locations.
@@ -57,7 +59,32 @@ def fixture_id(kind: str, i: int):
     return uuid5(NAMESPACE_URL, f"warmgrid:simulated:v1:{kind}:{i}")
 
 
-def fixtures():
+# Fictional inputs, scored by the same deterministic policy as reviewed reports.
+SCENARIOS = [
+    (
+        "Family with children outdoors",
+        ["children", "cold", "no_shelter", "no_blankets"],
+    ),
+    (
+        "Older person seeking step-free shelter",
+        ["elderly", "accessibility", "no_shelter"],
+    ),
+    ("Temporary overnight shelter requested", ["no_shelter"]),
+    ("Group outside without warm clothing", ["cold", "no_warm_clothing", "no_shelter"]),
+    (
+        "Older adults without blankets outdoors",
+        ["elderly", "cold", "no_blankets", "no_shelter"],
+    ),
+    ("Family requesting blankets", ["children", "no_blankets", "no_shelter"]),
+    ("Accessible entrance needed", ["accessibility", "no_shelter"]),
+    (
+        "Outdoor exposure, no warm clothing or blankets",
+        ["cold", "no_shelter", "no_warm_clothing", "no_blankets"],
+    ),
+]
+
+
+def fixtures(reference: datetime = EPOCH):
     rng = Random(42)
 
     def position(i):
@@ -79,17 +106,25 @@ def fixtures():
             status=ShelterStatus.CLOSED if i in (10, 20) else ShelterStatus.OPEN,
             accessibility=["step-free", "accessible toilet"] if i % 2 else ["stairs"],
             facilities=["blankets", "water"] + (["meals"] if i % 3 else ["heating"]),
-            last_updated=EPOCH,
+            last_updated=reference,
         )
+    # Keep the four oldest critical examples distinct without changing queue order.
+    waits = Random(65)
     for i in range(50):
-        ts = EPOCH + timedelta(minutes=i)
+        minutes = waits.choice([5, 12, 22, 35, 60, 90, 135, 180, 240]) + waits.randrange(5)
+        ts = reference - timedelta(minutes=minutes)
+        description, factors = SCENARIOS[i % len(SCENARIOS)]
+        facts = Facts(vulnerability_factors=factors, waiting_minutes=minutes)
+        priority = assess(facts, Weather(mode="off"))["suggested_priority"]
         yield AssistanceRequest(
             id=fixture_id("request", i),
             **position(i),
-            people_count=rng.randint(1, 5),
-            description=f"Simulated group {i + 1:02d} needs overnight warmth.",
-            vulnerability_factors=[["reduced mobility"], ["older adult"], ["child"], []][i % 4],
-            priority=list(Priority)[i % 4],
+            people_count=max(2 if "children" in factors or i % 8 == 4 else 1, rng.randint(1, 5)),
+            description=f"Simulated · {description} near {AREAS[i % len(AREAS)][0]}",
+            vulnerability_factors=factors,
+            required_accessibility=["step-free"] if "accessibility" in factors else [],
+            required_facilities=["blankets"] if "no_blankets" in factors else [],
+            priority=priority,
             status=(
                 RequestStatus.REVIEWED
                 if i < 10
@@ -98,7 +133,7 @@ def fixtures():
                 else RequestStatus.PENDING
             ),
             created_at=ts,
-            updated_at=ts,
+            updated_at=ts + timedelta(minutes=2 if i < 15 else 0),
         )
     for i in range(20):
         yield Volunteer(
@@ -119,7 +154,7 @@ def fixtures():
             shelter_id=fixture_id("shelter", shelter),
             volunteer_id=fixture_id("volunteer", volunteer),
             distance_km=distance,
-            created_at=EPOCH + timedelta(hours=1),
+            created_at=reference - timedelta(seconds=30 + i * 15),
         )
 
 
@@ -132,9 +167,7 @@ def seed(store: Store, *, observed_at: datetime | None = None) -> dict:
     }
     created = Counter()
     skipped = 0
-    for record in fixtures():
-        if isinstance(record, Shelter) and observed_at:
-            record.last_updated = observed_at
+    for record in fixtures(observed_at or EPOCH):
         try:
             repositories[type(record)].create(record)
             created[type(record).__name__] += 1

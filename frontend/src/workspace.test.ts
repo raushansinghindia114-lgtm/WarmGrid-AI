@@ -50,6 +50,9 @@ const city: City = {
   volunteers: [volunteer],
   allocations: [],
   summary: {
+    occupied_capacity: 17,
+    unavailable_capacity: 0,
+    reserved_capacity: 0,
     total_capacity: 20,
     available_capacity: 3,
     available_volunteers: 0,

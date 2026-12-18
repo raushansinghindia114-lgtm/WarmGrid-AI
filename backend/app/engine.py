@@ -116,7 +116,11 @@ class Problem:
             if i in choices:
                 continue
             n = self.requests[i].people_count
-            j = min((j for j in row if remaining[j] >= n), key=lambda j: (row[j], j), default=None)
+            j = min(
+                (j for j in row if remaining[j] >= n),
+                key=lambda j: (row[j], j),
+                default=None,
+            )
             if j is not None:
                 choices[i] = j
                 remaining[j] -= n
@@ -167,7 +171,11 @@ def optimize(p: Problem, settings: Settings, baseline: Choices) -> tuple[Choices
         solver.parameters.max_time_in_seconds = left
         status = solver.solve(model)
         if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-            return best, "FEASIBLE" if found else solver.status_name(status), best is baseline
+            return (
+                best,
+                "FEASIBLE" if found else solver.status_name(status),
+                best is baseline,
+            )
         found = True
         candidate = {i: j for (i, j), var in pairs.items() if solver.value(var)}
         # A time-limited urgent-only solve may leave free beds unused. Fill them
@@ -236,7 +244,7 @@ def plan(
     people = sum(r.people_count for r in p.requests)
     urgent_count = sum(r.priority in URGENT for r in p.requests)
     served_urgent, served, _, _ = p.score(chosen)
-    capacity = sum(s.available_capacity for s in shelters if s.status == "OPEN")
+    capacity = sum(s.open_beds for s in shelters)
     return Plan(
         strategy=strategy,
         assignments=assignments,

@@ -15,7 +15,20 @@ import {
   ListOrdered,
 } from 'lucide-react'
 import { PieChart, Pie, Cell, BarChart, Bar, Tooltip, XAxis, ResponsiveContainer } from 'recharts'
-import { queue, nearby, short, age, needs, pct, name, label, type City } from './data'
+import {
+  openBeds,
+  count,
+  when,
+  queue,
+  nearby,
+  short,
+  age,
+  needs,
+  pct,
+  name,
+  label,
+  type City,
+} from './data'
 import { Badge, Empty } from './ui'
 import { CityMap } from './Map'
 export function overviewData(city: City) {
@@ -24,7 +37,7 @@ export function overviewData(city: City) {
   return {
     rows,
     urgent: rows.filter((r) => ['CRITICAL', 'HIGH'].includes(r.priority)).length,
-    used: city.shelters.reduce((a, b) => a + b.total_capacity - b.available_capacity, 0),
+    used: s.occupied_capacity,
     status: Object.entries(s.requests_by_status)
       .map(([key, value]) => ({ name: label(key), value }))
       .filter((x) => x.value),
@@ -68,7 +81,8 @@ export default function Overview({ city }: { city: City }) {
     .map((x) => ({
       name: name(x).replace(' Winter Centre', ''),
       Occupied: x.total_capacity - x.available_capacity,
-      Free: x.available_capacity,
+      Available: openBeds(x),
+      Unavailable: x.available_capacity - openBeds(x),
     }))
   const recent = city.allocations
     .slice()
@@ -175,15 +189,19 @@ export default function Overview({ city }: { city: City }) {
             <small>6 largest shelters</small>
           </div>
           <div className="pad">
-            <div className="flexrow">
-              <b>{pct(used / (s.total_capacity || 1))} occupied</b>
-              <small>
-                {used} of {s.total_capacity} beds
-              </small>
+            <div className="inventory">
+              <b>
+                {pct(used / (s.total_capacity || 1))} occupied · {count(s.total_capacity)} total
+              </b>
+              <span>
+                Occupied {count(used)} (incl. {s.reserved_capacity} reserved)
+              </span>
+              <span>Available {count(s.available_capacity)}</span>
+              <span>Unavailable {count(s.unavailable_capacity)}</span>
             </div>
             <ResponsiveContainer width="100%" height={185}>
               <BarChart data={chart}>
-                <XAxis dataKey="name" fontSize={10} axisLine={false} tickLine={false} />
+                <XAxis dataKey="name" fontSize={11} axisLine={false} tickLine={false} />
                 <Tooltip />
                 <Bar
                   isAnimationActive={false}
@@ -194,10 +212,17 @@ export default function Overview({ city }: { city: City }) {
                 />
                 <Bar
                   isAnimationActive={false}
-                  dataKey="Free"
+                  dataKey="Available"
                   stackId="a"
                   fill="#ccece9"
                   radius={[5, 5, 0, 0]}
+                  maxBarSize={43}
+                />
+                <Bar
+                  isAnimationActive={false}
+                  dataKey="Unavailable"
+                  stackId="a"
+                  fill="#94a3b8"
                   maxBarSize={43}
                 />
               </BarChart>
@@ -245,7 +270,12 @@ export default function Overview({ city }: { city: City }) {
         {recent.map((a) => (
           <div className="bar" key={a.id}>
             <Link to={'/requests?id=' + a.request_id}>#{short(a.request_id)}</Link>
-            <span>{name(city.shelters.find((s) => s.id === a.shelter_id))}</span>
+            <span>
+              {name(city.shelters.find((s) => s.id === a.shelter_id))}
+              <small>
+                Created {when(a.created_at)} IST · {a.distance_km.toFixed(1)} km
+              </small>
+            </span>
             <Badge value={a.status} />
           </div>
         ))}

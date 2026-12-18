@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 const button = (p, name) => p.getByRole('button', { name, exact: true })
 const snap = async (p, name) => {
   await p.evaluate(() => document.fonts.ready)
+  await p.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
   if (await p.locator('.leaflet-container').count()) {
     await p
       .waitForFunction(
@@ -10,12 +11,12 @@ const snap = async (p, name) => {
           return tiles.length > 0 && tiles.every((t) => t.complete)
         },
         null,
-        { timeout: 9000 },
+        { timeout: 18000 },
       )
       .catch(() => console.warn('Tile timeout', name))
     await p.waitForTimeout(450)
   }
-  await p.screenshot({ path: '../data/phase5/' + name + '.png', fullPage: true })
+  await p.screenshot({ path: '../data/phase6/' + name + '.png', fullPage: true })
 }
 const read = async (p, path) => {
   const response = await p.request.get('/api/v1/' + path)
@@ -36,7 +37,11 @@ const errors = []
 test.beforeEach(async ({ page: p }) => {
   errors.length = 0
   p.on('pageerror', (e) => errors.push(e.message))
-  expect(await read(p, 'ai/status')).toMatchObject({ mode: 'mock', simulation_mode: true })
+  expect(await read(p, 'ai/status')).toMatchObject({
+    mode: 'mock',
+    simulation_mode: true,
+    browser_test: true,
+  })
 })
 test.afterEach(() => expect(errors).toEqual([]))
 test('review a simulated family, reserve once and release the same beds', async ({ page: p }) => {
@@ -100,11 +105,12 @@ test('review a simulated family, reserve once and release the same beds', async 
     .getByRole('button', { name: 'Cancel reservation' })
     .click()
   await submit(p, 'Confirm cancellation', 'allocations/' + booking.id + '/cancel')
+  // Assert the transient notice before the additional inventory reads can outlast it.
+  await expect(p.getByText(/beds released/)).toBeVisible()
   const restored = await beds()
   console.log('Free beds', before, after, restored)
   expect(restored).toBe(before)
   expect((await request()).status).toBe('CANCELLED')
-  await expect(p.getByText(/beds released/)).toBeVisible()
   for (const path of ['confirm-report', 'preview', 'confirm', 'cancel'])
     expect(posts.filter((url) => url.endsWith('/' + path))).toHaveLength(1)
 })
@@ -137,6 +143,12 @@ test('exercise all isolated demonstrations', async ({ page: p }) => {
   await click('Run stale proposal')
   await expect(p.getByText('Recalculated recommendation')).toBeVisible()
   await snap(p, 'stale')
+  await click('Approve alternative')
+  await expect(p.getByText('Replacement confirmed')).toBeVisible()
+  await expect(p.getByText('0 beds left')).toHaveCount(2)
+  await snap(p, 'stale-approved')
+  await click('Reset Simulation')
+  await expect(p.getByText('Replacement confirmed')).toHaveCount(0)
 })
 test('navigate, filter directories, open details and inspect proposed conflicts', async ({
   page: p,
@@ -279,7 +291,59 @@ test('fit the workspace at five viewport sizes', async ({ page: p }) => {
             Shelters: 'shelters',
           }[name] || (width === 390 ? 'mobile' : width === 1440 ? 'dashboard' : 'size' + width)
         await snap(p, file)
+        if (file === 'dashboard')
+          await p.locator('.queue').screenshot({ path: '../data/phase6/queue.png' })
       }
     }
   }
+})
+test('replan once after a second coordinator closes the shelter and require a new approval', async ({
+  page: p,
+}) => {
+  const rows = (await read(p, 'requests?limit=100')).items
+  const row = rows.find((r) => r.status === 'REVIEWED' && !r.required_accessibility.length)
+  await p.goto('/allocation?id=' + row.id)
+  await expect(button(p, 'Generate preview')).toBeEnabled()
+  const plan = await submit(p, 'Generate preview', 'allocations/preview')
+  const a = plan.assignments[0]
+  const site = await read(p, 'shelters/' + a.shelter_id)
+  const changed = await p.request.patch('/api/v1/shelters/' + site.id, { data: { status: 'CLOSED' } })
+  expect(changed.ok()).toBeTruthy()
+  let replans = 0
+  p.on('request', (r) => {
+    if (r.url().endsWith('/allocations/replan')) replans++
+  })
+  const updated = p.waitForResponse((r) => r.url().endsWith('/allocations/replan'))
+  await button(p, 'Approve').click()
+  const rejected = p.waitForResponse((r) => r.url().endsWith('/allocations/confirm'))
+  await button(p, 'Confirm reservation').click()
+  expect((await rejected).status()).toBe(409)
+  const response = await updated
+  expect(response.ok(), await response.text()).toBeTruthy()
+  const result = await response.json()
+  expect(result.changes[0].conflict_reason).toBe('SHELTER_CLOSED')
+  const b = result.proposal.assignments[0]
+  expect(b.shelter_id).not.toBe(site.id)
+  expect(b.people_count).toBe(row.people_count)
+  const remaining = async () => (await read(p, 'shelters/' + b.shelter_id)).available_capacity
+  const before = await remaining()
+  expect((await read(p, 'requests/' + row.id)).status).toBe('REVIEWED')
+  await expect(button(p, 'Approve').first()).toBeDisabled()
+  await button(p, 'Review alternative').click()
+  await expect(p.locator('.warning')).toContainText('This shelter has closed')
+  await snap(p, 'replanning')
+  await button(p, 'Approve alternative').click()
+  expect(await remaining()).toBe(before)
+  const confirmed = await submit(p, 'Confirm reservation', 'allocations/confirm')
+  expect(confirmed.allocations[0].shelter_id).toBe(b.shelter_id)
+  expect(await remaining()).toBe(before - row.people_count)
+  expect(replans).toBe(1)
+  console.log(
+    'Replanned',
+    site.name,
+    'to',
+    (await read(p, 'shelters/' + b.shelter_id)).name,
+    before,
+    await remaining(),
+  )
 })
