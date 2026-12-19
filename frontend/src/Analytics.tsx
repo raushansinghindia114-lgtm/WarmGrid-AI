@@ -7,6 +7,49 @@ import { Select, Stats } from './ui'
 const rows = benchmark.results
 const sizes = [...new Set(rows.map((r) => r.total_requests))]
 const scenarios = [...new Set(rows.map((r) => r.scenario))]
+
+type Scores = Record<string, Record<string, number | null>>
+const exportsByPath = import.meta.glob<Scores>('./bedrock-metrics.json', {
+  eager: true,
+  import: 'default',
+})
+
+export function Evaluation({ scores }: { scores?: Scores }) {
+  const [group, choose] = useState('Overall')
+  const result = scores?.[group]
+  if (!result)
+    return (
+      <>
+        <h2>AI evaluation pending</h2>
+        <p>No validated live Bedrock evaluation available. Simulated fixtures are excluded.</p>
+      </>
+    )
+  return (
+    <>
+      <h2>Live Bedrock evaluation</h2>
+      <p>
+        Nova Micro · Sydney · Synthetic reports · {result.validated} of {result.attempted} validated
+      </p>
+      <Select
+        title="Evaluation language"
+        options={['Overall', 'English', 'Hindi', 'Hinglish']}
+        value={group}
+        onChange={choose}
+      />
+      <Stats
+        items={{
+          'Schema validity': pct(result.schema_validity),
+          'People count': pct(result.people_count_accuracy),
+          'Children count': pct(result.children_count_accuracy),
+          'Field accuracy': pct(result.field_accuracy),
+          'Vulnerability F1': pct(result.vulnerability_f1),
+          'Missing information': pct(result.missing_information_accuracy),
+        }}
+      />
+    </>
+  )
+}
+
 export function comparison(size: number, scenario: string) {
   const selected = rows.filter((r) => r.total_requests === size && r.scenario === scenario)
   const greedy = selected.find((r) => r.strategy === 'greedy')!,
@@ -19,7 +62,11 @@ export default function Analytics() {
   const { greedy: g, optimized: o, gain } = comparison(+size, scenario)
   const series = scenarios.map((s) => {
     const c = comparison(+size, s)
-    return { name: label(s), Greedy: c.greedy.allocated_people, Optimized: c.optimized.allocated_people }
+    return {
+      name: label(s),
+      Greedy: c.greedy.allocated_people,
+      Optimized: c.optimized.allocated_people,
+    }
   })
   const metrics = (r: typeof g) => ({
     'People accommodated': count(r.allocated_people) + ' / ' + count(r.total_people),
@@ -76,7 +123,9 @@ export default function Analytics() {
         <div className="duo">
           {(['allocated_people', 'execution_time_ms'] as const).map((key) => (
             <div key={key}>
-              <h3>{key === 'allocated_people' ? 'People accommodated' : 'Execution latency (ms)'}</h3>
+              <h3>
+                {key === 'allocated_people' ? 'People accommodated' : 'Execution latency (ms)'}
+              </h3>
               <ResponsiveContainer width="100%" height={185}>
                 <BarChart data={[{ name: label(scenario), Greedy: g[key], Optimized: o[key] }]}>
                   <CartesianGrid vertical={false} stroke="#edf1f6" />
@@ -84,15 +133,20 @@ export default function Analytics() {
                   <YAxis tickFormatter={count} width={60} />
                   <Tooltip />
                   <Bar isAnimationActive={false} dataKey="Greedy" fill="#869bbb" maxBarSize={68} />
-                  <Bar isAnimationActive={false} dataKey="Optimized" fill="#0d9488" maxBarSize={68} />
+                  <Bar
+                    isAnimationActive={false}
+                    dataKey="Optimized"
+                    fill="#0d9488"
+                    maxBarSize={68}
+                  />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           ))}
         </div>
         <p>
-          Slate · Greedy &nbsp; / &nbsp; Teal · Optimized. One timed run per strategy. Higher latency may
-          accompany improved coverage.
+          Slate · Greedy &nbsp; / &nbsp; Teal · Optimized. One timed run per strategy. Higher
+          latency may accompany improved coverage.
         </p>
       </section>
       <div className="duo">
@@ -133,8 +187,7 @@ export default function Analytics() {
             </ResponsiveContainer>
           </section>
           <section className="panel pad">
-            <h2>AI evaluation pending</h2>
-            <p>No validated live Bedrock evaluation available. Simulated fixtures are excluded.</p>
+            <Evaluation scores={exportsByPath['./bedrock-metrics.json']} />
           </section>
         </div>
       </div>

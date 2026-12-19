@@ -4,11 +4,13 @@ from collections import Counter
 from unittest.mock import Mock
 
 import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
 
+from backend.app.reporting import bedrock
 from backend.app.reporting.bedrock import Inference
 from backend.app.reporting.contracts import Extraction
 from backend.app.reporting.examples import fixture
-from scripts import evaluate_ai, verify_bedrock
+from scripts import evaluate_ai, export_ai_metrics, verify_bedrock
 from scripts.evaluate_ai import dataset, evaluate
 
 
@@ -170,3 +172,139 @@ def test_transient_recovery(runner):
     code, _, result = run("--limit", "1")
     assert code == 0 and result["summary"]["requests"] == 2
     assert result["summary"]["attempted"] == 1 and result["reports"][0]["retry_errors"] == "timeout"
+
+
+@pytest.fixture
+def offline(runner, monkeypatch):
+    run, _, pause = runner
+    client = Mock()
+    monkeypatch.setattr(bedrock, "runtime", lambda _: client)
+    monkeypatch.setattr(evaluate_ai, "invoke", bedrock.invoke)
+    monkeypatch.setenv("AWS_REGION", "ap-southeast-2")
+    monkeypatch.setenv("BEDROCK_MODEL_ID", "amazon.nova-micro-v1:0")
+    return run, client.converse, pause
+
+
+def response(payload):
+    return {
+        "stopReason": "tool_use",
+        "usage": {"inputTokens": 8, "outputTokens": 3},
+        "output": {
+            "message": {"content": [{"toolUse": {"name": "record_facts", "input": payload}}]}
+        },
+    }
+
+
+def test_full_offline_converse_run(offline, monkeypatch):
+    run, converse, _ = offline
+    rows = evaluate_ai.dataset()
+    monkeypatch.setattr(export_ai_metrics, "dataset", evaluate_ai.dataset)
+    # Exercise the actual tool adapter, including malformed and ungrounded results.
+    replies = [
+        response({"language": row["expected"]["original_language"], "group": row["text"]})
+        for row in rows
+    ]
+    replies[0] = response("malformed tool arguments")
+    replies[1] = response({"language": "Hindi", "landmark": "unsupported span"})
+    replies[2] = response({"language": "Hinglish", "group": "2 bachche aur unke parents"})
+    converse.side_effect = replies
+    code, path, result = run("--limit", "30", "--retries", "1")
+    assert code == 1 and result["status"] == "complete"
+    assert result["max_invocations"] == 60 and result["delay_seconds"] == 20
+    assert result["inference_config"] == converse.call_args.kwargs["inferenceConfig"]
+    summary = result["summary"]
+    assert summary["model_invocations"] == summary["attempted"] == converse.call_count == 30
+    assert summary["validated"] + summary["failed"] == 30
+    assert 0 < summary["validated"] < 30 and summary["skipped"] == 0
+    assert summary["schema_validity"] == summary["validated"] / 30
+    assert summary["input_tokens"] == 240 and summary["output_tokens"] == 90
+    assert result["reports"][0]["error"] == "unexpected_tool"
+    assert result["reports"][1]["diagnostic"] == "unsupported evidence"
+    assert result["reports"][2]["valid"]
+    assert len(path.with_suffix(".csv").read_text().splitlines()) == 31
+    assert all(row["text"] not in path.read_text() for row in rows)
+    for lang in ("English", "Hindi", "Hinglish"):
+        group = result["by_language"][lang]
+        members = [d for d in result["reports"] if d["language"] == lang]
+        assert group["requested"] == group["attempted"] == len(members) == 10
+        assert group["field_accuracy"] == sum(d["fields_correct"] for d in members) / 120
+        assert group["schema_validity"] == sum(d["valid"] for d in members) / 10
+    run("--resume", str(path))
+    assert converse.call_count == 30
+    # Plain mock responses have no service receipt and cannot populate Analytics.
+    with pytest.raises(ValueError):
+        export_ai_metrics.aggregate(result)
+    for detail in result["reports"]:
+        detail.update(service_response=True, diagnostic="sensitive", raw="private")
+    result["summary"]["unexpected"] = "private"
+    payload = export_ai_metrics.aggregate(result)
+    assert set(payload) == {"Overall", "Hindi", "English", "Hinglish"}
+    assert payload["Overall"]["failed"] == summary["failed"]
+    assert "sensitive" not in json.dumps(payload) and "private" not in json.dumps(payload)
+    result["status"] = "stopped"
+    with pytest.raises(ValueError):
+        export_ai_metrics.aggregate(result)
+
+
+def test_real_adapter_retry_budget_and_partial_usage(offline):
+    run, converse, pause = offline
+    converse.side_effect = [
+        ClientError({"Error": {"Code": "ThrottlingException"}}, "Converse"),
+        EndpointConnectionError(endpoint_url="private"),
+        response({"language": "English", "landmark": "bus station"}),
+        ClientError({"Error": {"Code": "ExpiredTokenException"}}, "Converse"),
+    ]
+    code, path, result = run("--delay", "30")
+    assert code and result["status"] == "stopped"
+    assert [c.args[0] for c in pause.call_args_list] == [30, 60, 30]
+    assert "private" not in path.read_text()
+    summary = result["summary"]
+    assert summary["validated"] == summary["failed"] == summary["skipped"] == 1
+    assert summary["attempted"] == 2 and summary["model_invocations"] == 4
+    assert summary["input_tokens"] == 8 and summary["input_tokens_attempts"] == 1
+    assert result["by_language"]["Hinglish"]["schema_validity"] is None
+    assert result["by_language"]["Hinglish"]["skipped"] == 1
+    assert result["by_language"]["Hindi"]["schema_validity"] == 0
+    with pytest.raises(SystemExit):
+        run("--resume", str(path), "--retries", "0")
+    assert converse.call_count == 4
+
+
+def test_interrupt_during_dispatch_does_not_reissue(offline):
+    run, converse, _ = offline
+    converse.side_effect = [KeyboardInterrupt(), response({"language": "Hindi"})]
+    code, path, result = run("--limit", "2")
+    assert code == 130 and result["summary"]["unknown_attempts"] == 1
+    assert result["reports"][0]["error"] == "outcome_unknown"
+    _, _, resumed = run("--resume", str(path))
+    assert [d["id"] for d in resumed["reports"]] == [1, 11]
+    assert resumed["summary"]["model_invocations"] == 1
+    assert resumed["summary"]["unknown_attempts"] == 1
+    assert converse.call_count == 2
+    assert (
+        converse.call_args_list[0].kwargs["messages"]
+        != converse.call_args_list[1].kwargs["messages"]
+    )
+
+
+def test_setup_failure_does_not_count_as_converse(offline, monkeypatch):
+    run, converse, _ = offline
+    monkeypatch.setattr(bedrock, "runtime", Mock(side_effect=NoCredentialsError()))
+    _, path, result = run("--limit", "1")
+    assert result["status"] == "stopped" and not converse.called
+    assert result["summary"]["model_invocations"] == 0
+    assert result["reports"][0]["error"] == "authentication_failed"
+    assert run("--resume", str(path))[2]["status"] == "stopped"
+    assert not converse.called
+
+
+def test_nearest_rank_includes_failed_latencies():
+    rows = dataset()
+    result = evaluate(
+        rows, [Inference("mock", error="invalid_extraction", latency_ms=i) for i in range(1, 31)]
+    )
+    assert result["summary"]["mean_latency_ms"] == 15.5
+    assert result["summary"]["p95_latency_ms"] == 29
+    assert result["summary"]["vulnerability_recall"] == 0
+    assert result["summary"]["vulnerability_precision"] is None
+    assert result["summary"]["missing_information_accuracy"] == 0

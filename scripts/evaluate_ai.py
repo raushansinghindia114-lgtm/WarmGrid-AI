@@ -3,16 +3,27 @@
 import argparse
 import csv
 import json
+import os
+from collections import Counter
+from contextlib import contextmanager
 from hashlib import sha256
 from math import ceil
 from pathlib import Path
 from statistics import mean
 from time import sleep
+from typing import get_args
 
 from backend.app.config import Settings
 from backend.app.models import now
-from backend.app.reporting.bedrock import Inference, invoke, validate_output
-from backend.app.reporting.contracts import Facts, missing
+from backend.app.reporting.bedrock import (
+    INFERENCE_CONFIG,
+    SYSTEM,
+    Inference,
+    invoke,
+    tool_config,
+    validate_output,
+)
+from backend.app.reporting.contracts import Facts, Language, missing
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 
@@ -22,6 +33,8 @@ def dataset():
         json.loads(line)
         for line in (DATA / "synthetic_reports.jsonl").read_text(encoding="utf-8").splitlines()
     ]
+    if len(rows) != 30 or len({r["id"] for r in rows}) != len(rows):
+        raise ValueError("Expected 30 distinct synthetic reports")
     for row in rows:
         if row["source"] != "SIMULATED":
             raise ValueError("Only synthetic data allowed")
@@ -49,7 +62,7 @@ def evaluate(rows: list[dict], calls: list[Inference]) -> dict:
         if not call.error:
             try:
                 pred = validate_output(call.content, row["text"])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 diagnostic = diagnostic or "invalid output"
         expected = set(gold.vulnerability_factors or [])
         predicted = set(pred.vulnerability_factors or []) if pred else set()
@@ -76,6 +89,7 @@ def evaluate(rows: list[dict], calls: list[Inference]) -> dict:
                 "unsupported": unsupported,
                 "stop_reason": call.stop_reason,
                 "attempts": call.attempts,
+                "service_response": call.service_response,
                 "error": call.error or (None if pred else "invalid_extraction"),
                 "people_correct": bool(pred and pred.people_count == gold.people_count),
                 "children_correct": bool(pred and pred.children_count == gold.children_count),
@@ -88,10 +102,22 @@ def evaluate(rows: list[dict], calls: list[Inference]) -> dict:
                 "output_tokens": call.output_tokens,
             }
         )
-    return summarize(details)
+    return summarize(details, rows)
 
 
-def summarize(details):
+def summarize(details, rows):
+    requested = Counter(row["expected"]["original_language"] for row in rows)
+    return {
+        "summary": metrics(details, len(rows)),
+        "by_language": {
+            lang: metrics([d for d in details if d["language"] == lang], requested[lang])
+            for lang in get_args(Language.__value__)
+        },
+        "reports": details,
+    }
+
+
+def metrics(details, requested):
     n = len(details)
     times = sorted(d["latency_ms"] for d in details if d["latency_ms"] is not None)
 
@@ -100,7 +126,12 @@ def summarize(details):
 
     tp, fp, fn = total("tp"), total("fp"), total("fn")
     summary = {
+        "requested": requested,
+        "skipped": requested - n,
+        "validated": total("valid"),
         "requests": total("attempts"),
+        "model_invocations": total("attempts"),
+        "unknown_attempts": sum(d.get("unknown_attempts", 0) for d in details),
         "failed": n - total("valid"),
         "attempted": n,
         "schema_validity": ratio(total("valid"), n),
@@ -112,6 +143,7 @@ def summarize(details):
         "vulnerability_f1": ratio(2 * tp, 2 * tp + fp + fn),
         "missing_information_accuracy": ratio(total("missing_correct"), n),
         "unsupported_generation_rate": ratio(total("unsupported"), total("claims")),
+        "timed_reports": len(times),
         "mean_latency_ms": mean(times) if times else None,
         "p95_latency_ms": times[ceil(0.95 * len(times)) - 1] if times else None,
     }
@@ -119,7 +151,10 @@ def summarize(details):
         counts = [item[key] for item in details if item[key] is not None]
         summary[key] = sum(counts) if counts else None
         summary[key + "_reported"] = len(counts)
-    return {"summary": summary, "reports": details}
+        summary[key + "_attempts"] = sum(
+            d.get(key + "_attempts", int(d[key] is not None)) for d in details
+        )
+    return summary
 
 
 # Failed extractions count as completed reports. Retry only transient service failures.
@@ -135,26 +170,66 @@ SYSTEMIC = TRANSIENT | {
 }
 
 
-def run_report(row, settings, delay, retries):
-    history = []
-    for index in range(retries + 1):
-        if index:
-            sleep(delay * 2 ** (index - 1))
-        call = invoke(row["text"], settings)
-        history.append(call)
-        if call.error not in TRANSIENT:
-            break
-    detail = evaluate([row], [call])["reports"][0]
+def scored(row, history, *, unknown=False):
+    # A dispatch without a durable response must never be replayed automatically.
+    final = Inference("bedrock", error="outcome_unknown", attempts=0) if unknown else history[-1]
+    detail = evaluate([row], [final])["reports"][0]
     detail["attempts"] = sum(c.attempts for c in history)
-    detail["retry_errors"] = ",".join(c.error for c in history[:-1])
+    detail["unknown_attempts"] = int(unknown)
+    retries = history if unknown else history[:-1]
+    detail["retry_errors"] = ",".join(c.error for c in retries)
     for field in ("input_tokens", "output_tokens", "latency_ms"):
         reported = [getattr(c, field) for c in history if getattr(c, field) is not None]
         detail[field] = sum(reported) if reported else None
+        if field != "latency_ms":
+            detail[field + "_attempts"] = len(reported)
+    if unknown:
+        detail["latency_ms"] = None
     return detail
 
 
-def save(path, metadata, details, status):
-    result = summarize(details)
+def run_report(row, settings, delay, retries, checkpoint):
+    history = []
+
+    def before_call():
+        checkpoint(scored(row, history, unknown=True))
+
+    for index in range(retries + 1):
+        if index:
+            sleep(delay * 2 ** (index - 1))
+        call = invoke(row["text"], settings, before_call=before_call)
+        history.append(call)
+        detail = scored(row, history)
+        if call.error not in TRANSIENT or index == retries:
+            return detail
+        checkpoint(detail)
+
+
+@contextmanager
+def evaluation_lock(folder, parser):
+    # OS locks are released on process exit, including after a crash.
+    with (folder / ".runner.lock").open("a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            parser.error("Cannot lock evaluations. Check for another active runner.")
+        yield
+
+
+def fingerprint(value):
+    return sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def save(path, metadata, details, status, rows):
+    result = summarize(details, rows)
     result.update(metadata, status=status, evaluated_at=now().isoformat())
     # JSON is the authoritative checkpoint. CSV can be regenerated on resume.
     temp = path.with_suffix(".json.tmp")
@@ -176,22 +251,25 @@ def main():
         "--live", action="store_true", required=True, help="Authorize paid model evaluation"
     )
     parser.add_argument("--limit", type=int, choices=range(1, 31))
-    parser.add_argument("--delay", type=float, default=0, help="Minimum seconds between requests")
+    parser.add_argument("--delay", type=float, help="Minimum seconds between requests")
     parser.add_argument(
         "--retries",
         type=int,
         choices=range(3),
-        default=2,
         help="Extra transient attempts per report",
     )
     parser.add_argument("--resume", type=Path, help="JSON checkpoint or printed path prefix")
     args = parser.parse_args()
-    if not 0 <= args.delay <= 3600:
+    if args.delay is not None and not 0 <= args.delay <= 3600:
         parser.error("Delay must be between 0 and 3600 seconds")
-    settings = Settings()
-    delay = max(args.delay, 60 / settings.bedrock_calls_per_minute)
     folder = DATA / "evaluations"
     folder.mkdir(exist_ok=True)
+    with evaluation_lock(folder, parser):
+        return run(args, parser, folder)
+
+
+def run(args, parser, folder):
+    settings = Settings()
     previous = {}
     if args.resume:
         path = args.resume.with_suffix(".json").resolve()
@@ -204,36 +282,59 @@ def main():
     if type(limit) is not int or not 1 <= limit <= 30:
         parser.error("Invalid checkpoint limit")
     rows = dataset()[:limit]
+    retries = args.retries if args.retries is not None else previous.get("retries", 2)
+    interval = args.delay if args.delay is not None else previous.get("delay_seconds", 0)
+    if type(retries) is not int or retries not in range(3) or not 0 <= interval <= 3600:
+        parser.error("Invalid checkpoint retry or delay settings")
+    delay = max(interval, 60 / settings.bedrock_calls_per_minute)
     metadata = {
         "provider": "bedrock",
         "model_id": settings.bedrock_model_id,
         "region": settings.aws_region,
         "requested": limit,
         "source": "SIMULATED",
-        "version": 2,
-        "dataset_sha256": sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest(),
+        "version": 3,
+        "dataset_sha256": fingerprint(rows),
+        "prompt_sha256": fingerprint([SYSTEM, tool_config()]),
+        "inference_config": INFERENCE_CONFIG,
+        "delay_seconds": delay,
+        "calls_per_minute": settings.bedrock_calls_per_minute,
+        "retries": retries,
+        "max_invocations": limit * (1 + retries),
     }
     details = previous.get("reports", [])
     if args.resume and (
         any(previous.get(k) != v for k, v in metadata.items())
+        or "reports" not in previous
+        or previous.get("summary", {}).get("attempted") != len(details)
         or [d["id"] for d in details] != [r["id"] for r in rows[: len(details)]]
     ):
-        parser.error("Incompatible checkpoint. Check version, model, region, dataset and limit.")
+        parser.error("Incompatible checkpoint. Check version, configuration, dataset and limit.")
     print(f"Checkpoint: {path}", flush=True)
-    if len(details) == limit:
+    print(f"Maximum Converse calls including retries: {metadata['max_invocations']}", flush=True)
+    if len(details) == limit and previous["status"] in {"complete", "stopped"}:
         print(previous["status"], json.dumps(previous["summary"]))
+        print("By language", json.dumps(previous["by_language"]))
         return int(any(not item["valid"] for item in details))
-    status = "running"
-    save(path, metadata, details, status)
+    status = "complete" if len(details) == limit else "running"
+    save(path, metadata, details, status, rows)
+    pending = None
+
+    def checkpoint(item):
+        nonlocal pending
+        pending = item
+        save(path, metadata, [*details, item], "running", rows)
+
     try:
         for row in rows[len(details) :]:
             if details:
                 sleep(delay)
-            item = run_report(row, settings, delay, args.retries)
+            item = run_report(row, settings, delay, retries, checkpoint)
             details.append(item)
+            pending = None
             stop = item["error"] in SYSTEMIC
             status = "stopped" if stop else ("complete" if len(details) == limit else "running")
-            save(path, metadata, details, status)
+            save(path, metadata, details, status, rows)
             outcome = item["error"] or "valid"
             print(
                 f"[{len(details)}/{limit}] report {row['id']} {outcome} "
@@ -243,9 +344,12 @@ def main():
             if stop:
                 break
     except KeyboardInterrupt:
+        if pending and (not details or details[-1]["id"] != pending["id"]):
+            details.append(pending)
         status = "interrupted"
-    result = save(path, metadata, details, status)
+    result = save(path, metadata, details, status, rows)
     print(status, json.dumps(result["summary"]))
+    print("By language", json.dumps(result["by_language"]))
     if status == "interrupted":
         return 130
     return int(status != "complete" or any(not item["valid"] for item in details))

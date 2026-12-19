@@ -25,24 +25,32 @@ Select `--report 1`, `11` or `21` for English, Hindi or Hinglish. Default verifi
 Only after reviewing that result, evaluate three examples (one per language). Set the limit to 30 for a separately approved full evaluation. Allowed limits are 1–30. The default is three.
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.evaluate_ai --live --limit 3 --delay 30 --retries 2
+.\.venv\Scripts\python.exe -m scripts.evaluate_ai --live --limit 3 --delay 30 --retries 1
+```
+
+The smoke test above can make up to six calls. The following separate run starts from the first report again and can make up to 60 calls. Do not run both without authorizing their combined cost.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.evaluate_ai --live --limit 30 --delay 30 --retries 1
 ```
 
 The evaluator sends only the fixed synthetic text and extraction instructions. It intentionally includes adversarial examples for model assessment. The interactive prefilter has its own offline tests. There are no executable tools, weather calls or database writes. The same schema and evidence validator run on each response. Individual response and validation errors are scored as failures and the next report runs. The process exits nonzero if any report fails, even when status is `complete`. Authentication, authorization, configuration and other systemic errors stop the run. Throttling, timeouts and service unavailability allow up to two extra attempts per report with exponential backoff before stopping. No automatic correction of invalid extractions occurs in the benchmark.
 
-`--delay` is a minimum interval in seconds. The runner waits at least 60 divided by `BEDROCK_CALLS_PER_MINUTE` between calls. With the example settings, retries wait 30 and 60 seconds. Set `--retries 0` for a single attempt per report. Allow for the extra paid calls when choosing a limit. A 30-report run with two retries can make up to 90 calls. Check quotas before authorizing a run.
+`--delay` is a minimum interval in seconds. The runner waits at least 60 divided by `BEDROCK_CALLS_PER_MINUTE` between calls. One retry waits 30 seconds with the example settings. The default of two retries waits 30 and 60 seconds. Set `--retries 0` for a single attempt per report. Allow for the extra paid calls when choosing a limit. A 30-report run with two retries can make up to 90 calls. Check quotas before authorizing a run.
 
 The runner prints progress and atomically replaces the JSON checkpoint after each report under ignored `data/evaluations/`. CSV is a derived file with one row per report. Both include error codes, validation diagnostics, tool field names, stop reasons, retry counts and metrics. Neither retains report text or model prose. To resume, pass the printed JSON path, for example:
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.evaluate_ai --live --resume .\data\evaluations\<timestamp>.json --delay 30 --retries 2
+.\.venv\Scripts\python.exe -m scripts.evaluate_ai --live --resume .\data\evaluations\<timestamp>.json
 ```
 
-Use version 2 checkpoints only. The model, region, report order, limit and corpus fingerprint must match. Completed rows including failures stay in the denominator and are skipped on resume. An in-flight call interrupted before checkpointing may be repeated. Do not run concurrent writers against a checkpoint. Older exports lack the per-report scoring counts needed to resume safely. Inspect `status`, `requested`, `summary.attempted` and `summary.requests` before reporting metrics. Record the Git revision with any published measurements. Temperature zero and fixed input order improve reproducibility but outputs can change across invocations.
+Version 3 records model ID, Region, inference parameters, prompt/tool and corpus fingerprints, request limit, effective delay, rate and retry budget. Resume restores the saved delay and retries. Incompatible settings and older checkpoint formats are refused. Leave older exports untouched. Only one evaluator can hold the local directory lock. Independent runs still incur separate charges.
+
+Before each SDK call the runner writes a provisional failure. It also checkpoints transient failures before sleeping. After interruption, resume skips all recorded rows including failures and uncertain dispatches. A crash between checkpoint and response persistence can therefore sacrifice one result. Check `unknown_attempts` and `outcome_unknown` before interpreting totals. The runner cannot establish billing for lost responses. When credentials expire, restore the local profile before resuming.
 
 ## Metric definitions
 
-Let N be attempted reports, including failures. Null denominators yield null. Invalid responses earn no exact-match credit, produce no predicted labels and contribute no claims to the unsupported-claim denominator.
+Overall and per-language metrics use the same rules, grouped by the annotation language. Let N be attempted reports, including failures. Skipped reports are requested minus N. Validated plus failed equals N. A partial run does not measure the entire corpus. Null denominators yield null. Invalid responses earn no exact-match credit, produce no predicted labels and contribute no claims to the unsupported-claim denominator.
 
 | Metric | Calculation |
 | --- | --- |
@@ -54,10 +62,21 @@ Let N be attempted reports, including failures. Null denominators yield null. In
 | Schema validity | Responses passing JSON, schema, count and evidence checks divided by N |
 | Missing-information accuracy | Predictions whose derived mandatory missing set exactly matches the independent annotation divided by N |
 | Unsupported generation | Emitted scalar values and distinct list elements absent from the corresponding annotation divided by all emitted values across validated Facts. This measures annotation disagreement, not clinical truth. |
-| Mean and p95 latency | Sum of SDK call durations per report including setup and retries, excluding scheduled sleeps. Arithmetic mean and nearest rank at ceil(0.95 × timed attempts). |
-| Token usage | Input and output token sums separately, with counts of reports with available usage for each. Missing usage stays unknown. |
+| Mean and p95 latency | Sum of SDK call durations per report including setup and retries, excluding scheduled sleeps. Arithmetic mean and nearest rank at ceil(0.95 × timed reports). |
+| Token usage | Input and output token sums separately, with counts of reports with available usage for each. The *_attempts coverage fields count individual calls reporting each token type. Missing usage stays unknown. |
 
-For a usage estimate after a representative run, divide each token sum by its reporting count and multiply by the planned number of calls. Check current pricing for the chosen model and profile. A 768-output-token cap is a limit, not a measurement. Report the number of failed attempts and coverage alongside estimates. Do not extrapolate accuracy or operational safety from this small synthetic corpus.
+The `model_invocations` field (also `requests` for compatibility) counts observed Converse attempts including retries and service errors. Setup failures before Converse count as zero. Unknown dispatches are listed separately. For a rough usage estimate, divide each token sum by its individual call coverage and multiply by the planned number of calls. Check current pricing for the chosen model and profile. A 768-output-token cap is a limit, not a measurement. Report the number of failed attempts and coverage alongside estimates. Do not extrapolate accuracy or operational safety from this small synthetic corpus.
+
+## Analytics import
+
+Analytics stays pending by default. After inspecting a complete, genuine, 30-report Sydney Nova Micro checkpoint, explicitly export its aggregate metrics offline.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.export_ai_metrics .\data\evaluations\<timestamp>.json
+npm.cmd --prefix frontend run build
+```
+
+The exporter checks dataset identity, language order, completion, attempt counts and service response markers. It rejects uncertain dispatches and recomputes numeric aggregates only. Service markers indicate SDK response metadata and cannot authenticate a hand-edited file. Use trusted checkpoints only. Never copy raw checkpoints into the frontend. The generated `frontend/src/bedrock-metrics.json` is ignored by Git and included only in builds where it exists. Remove that generated file and rebuild to restore the pending view. No browser inference calls are involved.
 
 ## Disclosure
 

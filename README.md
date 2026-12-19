@@ -10,6 +10,8 @@ See [local QA and measurements](docs/testing.md) and the [Phase 8 deployment run
 
 Use the root ignored `.env` for local opt-in. Set `AWS_PROFILE=warmgrid`, `AWS_REGION=ap-southeast-2`, `AWS_DEFAULT_REGION=ap-southeast-2`, `BEDROCK_MODEL_ID=amazon.nova-micro-v1:0` and `AI_MODE=live`. Shell overrides take precedence. The local HTTP endpoint also requires a private `BEDROCK_API_SECRET` of 32 or more characters. Never put it into Vite. The browser supports manual input in this mode. Only an authenticated local client or the explicitly paid [synthetic verifier](docs/ai-evaluation.md) should invoke Bedrock. A failed extraction requires manual input. No automatic switch to fixtures occurs.
 
+For benchmark commands, recovery and the optional offline Analytics export, see [Bedrock evaluation](docs/ai-evaluation.md). No aggregate results ship by default.
+
 ## What runs today
 
 | Component | Implementation | Local address |

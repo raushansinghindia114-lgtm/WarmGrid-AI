@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from time import perf_counter, sleep
 
@@ -11,8 +12,15 @@ from botocore.config import Config
 from botocore.exceptions import (
     BotoCoreError,
     ClientError,
+    ConnectionClosedError,
     ConnectTimeoutError,
+    CredentialRetrievalError,
+    EndpointConnectionError,
+    NoCredentialsError,
+    PartialCredentialsError,
+    ProfileNotFound,
     ReadTimeoutError,
+    TokenRetrievalError,
 )
 from pydantic import ValidationError
 
@@ -28,6 +36,8 @@ For example for parents with children include the entire phrase mentioning both.
 Even without a numeric count, copy the landmark and the group phrase separately.
 For needs include the request verb with its object, missing supplies and exposure.
 Keep the original wording including any negation. Do not shorten a request to a noun."""
+
+INFERENCE_CONFIG = {"temperature": 0.0, "maxTokens": 768}
 
 FORMATS = {
     "language": "English, Hindi for Devanagari, Hinglish for Hindi in Latin script",
@@ -82,6 +92,7 @@ class Inference:
     stop_reason: str | None = None
     diagnostic: str | None = None
     span_keys: str | None = None
+    service_response: bool = False
 
 
 def runtime(settings: Settings):
@@ -103,11 +114,19 @@ def runtime(settings: Settings):
     )
 
 
-def _attempt(text: str, settings: Settings, correction: str) -> Inference:
-    result = Inference("bedrock", model_id=settings.bedrock_model_id)
+def _attempt(
+    text: str, settings: Settings, correction: str, before_call: Callable[[], None] | None
+) -> Inference:
+    result = Inference("bedrock", model_id=settings.bedrock_model_id, attempts=0)
     started = perf_counter()
     try:
-        response = runtime(settings).converse(
+        client = runtime(settings)
+        if before_call:
+            checkpoint_start = perf_counter()
+            before_call()
+            started += perf_counter() - checkpoint_start
+        result.attempts = 1
+        response = client.converse(
             modelId=settings.bedrock_model_id,
             system=[{"text": SYSTEM + correction}],
             toolConfig=tool_config(),
@@ -117,16 +136,21 @@ def _attempt(text: str, settings: Settings, correction: str) -> Inference:
                     "content": [{"text": json.dumps({"report": text}, ensure_ascii=False)}],
                 }
             ],
-            inferenceConfig={"temperature": 0.0, "maxTokens": 768},
+            inferenceConfig=INFERENCE_CONFIG.copy(),
         )
+        meta = response.get("ResponseMetadata") or {}
+        result.service_response = bool(meta.get("RequestId")) and meta.get("HTTPStatusCode") == 200
         usage = response.get("usage") or {}
-        result.input_tokens = usage.get("inputTokens")
-        result.output_tokens = usage.get("outputTokens")
+        for attr, key in (("input_tokens", "inputTokens"), ("output_tokens", "outputTokens")):
+            count = usage.get(key)
+            if type(count) is int and count >= 0:
+                setattr(result, attr, count)
         blocks = response["output"]["message"]["content"]
-        result.stop_reason = response["stopReason"]
+        stop = response["stopReason"]
+        result.stop_reason = stop if stop in ("tool_use", "end_turn", "max_tokens") else "other"
         if result.stop_reason == "max_tokens":
             result.error = "truncated_output"
-        elif len(blocks) != 1:
+        elif not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], dict):
             result.error = "unexpected_output"
         elif result.stop_reason == "tool_use" and set(blocks[0]) == {"toolUse"}:
             tool = blocks[0]["toolUse"]
@@ -177,6 +201,7 @@ def _attempt(text: str, settings: Settings, correction: str) -> Inference:
     except ClientError as exc:
         result.error = {
             "ModelErrorException": "model_error",
+            "InternalServerException": "service_unavailable",
             "ExpiredTokenException": "authentication_failed",
             "ExpiredToken": "authentication_failed",
             "UnrecognizedClientException": "authentication_failed",
@@ -189,6 +214,16 @@ def _attempt(text: str, settings: Settings, correction: str) -> Inference:
             "ValidationException": "incompatible_model",
             "ResourceNotFoundException": "model_unavailable",
         }.get(exc.response["Error"]["Code"], "bedrock_error")
+    except (
+        NoCredentialsError,
+        PartialCredentialsError,
+        CredentialRetrievalError,
+        ProfileNotFound,
+        TokenRetrievalError,
+    ):
+        result.error = "authentication_failed"
+    except (EndpointConnectionError, ConnectionClosedError):
+        result.error = "service_unavailable"
     except (ReadTimeoutError, ConnectTimeoutError):
         result.error = "timeout"
     except BotoCoreError:
@@ -200,8 +235,8 @@ def _attempt(text: str, settings: Settings, correction: str) -> Inference:
     return result
 
 
-def invoke(text: str, settings: Settings, *, retry=False) -> Inference:
-    first = _attempt(text, settings, "")
+def invoke(text: str, settings: Settings, *, retry=False, before_call=None) -> Inference:
+    first = _attempt(text, settings, "", before_call)
     if not retry or first.error not in {"invalid_extraction", "throttled", "truncated_output"}:
         return first
     correction = ""
@@ -213,8 +248,8 @@ def invoke(text: str, settings: Settings, *, retry=False) -> Inference:
             + (first.diagnostic or first.error)
             + ". Use short exact quotes only."
         )
-    last = _attempt(text, settings, correction)
-    last.attempts = 2
+    last = _attempt(text, settings, correction, before_call)
+    last.attempts += first.attempts
     last.diagnostic = last.diagnostic or first.diagnostic or first.error
     last.latency_ms = round(first.latency_ms + last.latency_ms, 2)
     for field in ("input_tokens", "output_tokens"):
