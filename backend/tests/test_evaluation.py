@@ -37,6 +37,10 @@ def test_dataset_and_measures():
         Inference("mock", content="broken", latency_ms=30),
     ]
     result = evaluate([row] * 3, calls)["summary"]
+    details = evaluate([row] * 3, calls)["reports"]
+    assert details[0]["mismatched_fields"] == ""
+    assert "people_count" in details[1]["mismatched_fields"].split(",")
+    assert details[2]["semantic_outcome"] == "EXTRACTION_ERROR"
     assert result["people_count_accuracy"] == result["children_count_accuracy"] == 1 / 3
     assert result["schema_validity"] == 2 / 3 and result["missing_information_accuracy"] == 1 / 3
     assert result["vulnerability_precision"] == 0.75 and result["vulnerability_recall"] == 0.5
@@ -222,6 +226,9 @@ def test_full_offline_converse_run(offline, monkeypatch):
     assert result["reports"][1]["diagnostic"] == "unsupported evidence"
     assert result["reports"][2]["valid"]
     assert len(path.with_suffix(".csv").read_text().splitlines()) == 31
+    assert result["pipeline"] == "7.3"
+    assert result["supplementary"]["ordinary_attempted"] == 21
+    assert result["supplementary"]["clarification_expected"] == 10
     assert all(row["text"] not in path.read_text() for row in rows)
     for lang in ("English", "Hindi", "Hinglish"):
         group = result["by_language"][lang]
@@ -240,6 +247,11 @@ def test_full_offline_converse_run(offline, monkeypatch):
     payload = export_ai_metrics.aggregate(result)
     assert set(payload) == {"Overall", "Hindi", "English", "Hinglish"}
     assert payload["Overall"]["failed"] == summary["failed"]
+    assert payload["Overall"]["semantic_accuracy"] == result["supplementary"]["semantic_accuracy"]
+    assert payload["Hindi"]["ordinary_attempted"] == 7
+    legacy = export_ai_metrics.aggregate({**result, "pipeline": "7.2"})
+    assert "semantic_accuracy" not in legacy["Overall"]
+    assert legacy["Overall"]["schema_validity"] == summary["schema_validity"]
     assert "sensitive" not in json.dumps(payload) and "private" not in json.dumps(payload)
     result["status"] = "stopped"
     with pytest.raises(ValueError):

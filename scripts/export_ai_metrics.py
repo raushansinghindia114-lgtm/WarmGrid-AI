@@ -3,9 +3,11 @@
 import argparse
 import json
 import math
+from datetime import UTC, datetime
 from pathlib import Path
 
 from scripts.evaluate_ai import DATA, dataset, fingerprint, summarize
+from scripts.semantic_metrics import EXPECTED, LABELS, breakdown
 
 TARGET = DATA.parent / "frontend" / "src" / "bedrock-metrics.json"
 
@@ -13,8 +15,12 @@ TARGET = DATA.parent / "frontend" / "src" / "bedrock-metrics.json"
 def aggregate(result):
     rows = dataset()
     details = result["reports"]
+    pipeline = result.get("pipeline")
+    semantic = pipeline == "7.3"
     if (
         result["version"] != 3
+        or pipeline not in {None, "7.2", "7.3"}
+        or (semantic and result.get("labels_sha256") != fingerprint([LABELS, EXPECTED]))
         or result["status"] != "complete"
         or result["provider"] != "bedrock"
         or result["model_id"] != "amazon.nova-micro-v1:0"
@@ -39,7 +45,14 @@ def aggregate(result):
     scores = summarize(details, rows)
     # Never copy arbitrary fields, model output, diagnostics or identifiers.
     output = {"Overall": scores["summary"], **scores["by_language"]}
-    for group in output.values():
+    timestamp = datetime.fromisoformat(result["evaluated_at"])
+    if timestamp.tzinfo is None:
+        raise ValueError("Require an evaluation timestamp with timezone")
+    for name, group in output.items():
+        subset = details if name == "Overall" else [d for d in details if d["language"] == name]
+        group.update(breakdown(subset, semantic=semantic))
+        group["evaluated_at_ms"] = int(timestamp.astimezone(UTC).timestamp() * 1000)
+        group["pipeline_minor"] = {"7.2": 2, "7.3": 3}.get(pipeline)
         if any(
             value is not None and (type(value) not in (float, int) or not math.isfinite(value))
             for value in group.values()

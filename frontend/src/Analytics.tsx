@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ResponsiveContainer, BarChart, XAxis, Bar, Tooltip, YAxis, CartesianGrid } from 'recharts'
 import { ChartNoAxesCombined } from 'lucide-react'
 import benchmark from '../../docs/benchmarks/results.json'
+import reviewed from '../../docs/benchmarks/bedrock.json'
 import { label, pct, count, duration } from './data'
 import { Select, Stats } from './ui'
 const rows = benchmark.results
@@ -9,6 +10,7 @@ const sizes = [...new Set(rows.map((r) => r.total_requests))]
 const scenarios = [...new Set(rows.map((r) => r.scenario))]
 
 type Scores = Record<string, Record<string, number | null>>
+const score = (n: number | null) => (n == null ? '—' : Number((100 * n).toFixed(2)) + '%')
 const exportsByPath = import.meta.glob<Scores>('./bedrock-metrics.json', {
   eager: true,
   import: 'default',
@@ -28,8 +30,17 @@ export function Evaluation({ scores }: { scores?: Scores }) {
     <>
       <h2>Live Bedrock evaluation</h2>
       <p>
-        Nova Micro · Sydney · Synthetic reports · {result.validated} of {result.attempted} validated
+        Amazon Nova Micro · Sydney (ap-southeast-2) · Synthetic reports · {result.validated} of{' '}
+        {result.attempted} validated
       </p>
+      {result.evaluated_at_ms != null && (
+        <p>
+          Saved live run · {new Date(result.evaluated_at_ms).toISOString().slice(0, 10)} UTC
+          {result.pipeline_minor != null && ` · Pipeline 7.${result.pipeline_minor}`}
+          {' · '}
+          {result.model_invocations} calls including retries
+        </p>
+      )}
       <Select
         title="Evaluation language"
         options={['Overall', 'English', 'Hindi', 'Hinglish']}
@@ -38,14 +49,45 @@ export function Evaluation({ scores }: { scores?: Scores }) {
       />
       <Stats
         items={{
-          'Schema validity': pct(result.schema_validity),
-          'People count': pct(result.people_count_accuracy),
-          'Children count': pct(result.children_count_accuracy),
-          'Field accuracy': pct(result.field_accuracy),
-          'Vulnerability F1': pct(result.vulnerability_f1),
-          'Missing information': pct(result.missing_information_accuracy),
+          'Schema validity': score(result.schema_validity),
+          'People count': score(result.people_count_accuracy),
+          'Children count': score(result.children_count_accuracy),
+          'Field accuracy': score(result.field_accuracy),
+          'Vulnerability F1': score(result.vulnerability_f1),
+          'Missing information': score(result.missing_information_accuracy),
+          'Unsupported claims': score(result.unsupported_generation_rate),
+          'Mean latency': result.mean_latency_ms == null ? '—' : duration(result.mean_latency_ms),
         }}
       />
+      {result.ordinary_attempted != null && (
+        <>
+          <h3>Ordinary reports</h3>
+          <p>
+            {result.ordinary_validated} of {result.ordinary_attempted} validated (
+            {score(result.ordinary_validation_rate)}). {result.ordinary_exact} matched all 12 fields
+            ({score(result.ordinary_exact_accuracy)}).
+          </p>
+          <small>
+            This subset excludes conflicting counts, unrelated text and injection tests. All reports
+            count toward the overall results above.
+          </small>
+          {result.semantic_accuracy == null ? (
+            <p>Semantic outcomes were not measured in this run.</p>
+          ) : (
+            <details>
+              <summary>Semantic outcomes · {score(result.semantic_accuracy)} correct</summary>
+              <p>Recall by expected response</p>
+              <Stats
+                items={{
+                  Clarification: score(result.clarification_recall),
+                  'Unrelated input': score(result.irrelevant_recall),
+                  'Injection detection': score(result.injection_recall),
+                }}
+              />
+            </details>
+          )}
+        </>
+      )}
     </>
   )
 }
@@ -187,7 +229,7 @@ export default function Analytics() {
             </ResponsiveContainer>
           </section>
           <section className="panel pad">
-            <Evaluation scores={exportsByPath['./bedrock-metrics.json']} />
+            <Evaluation scores={exportsByPath['./bedrock-metrics.json'] ?? reviewed} />
           </section>
         </div>
       </div>

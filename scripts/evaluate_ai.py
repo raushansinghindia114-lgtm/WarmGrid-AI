@@ -26,6 +26,8 @@ from backend.app.reporting.bedrock import (
     validate_output,
 )
 from backend.app.reporting.contracts import Facts, Language, missing
+from backend.app.reporting.outcomes import outcome
+from scripts.semantic_metrics import EXPECTED, LABELS, breakdown
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 
@@ -35,7 +37,7 @@ def dataset():
         json.loads(line)
         for line in (DATA / "synthetic_reports.jsonl").read_text(encoding="utf-8").splitlines()
     ]
-    if len(rows) != 30 or len({r["id"] for r in rows}) != len(rows):
+    if len(rows) != 30 or {r["id"] for r in rows} != LABELS.keys():
         raise ValueError("Expected 30 distinct synthetic reports")
     for row in rows:
         if row["source"] != "SIMULATED":
@@ -77,11 +79,19 @@ def evaluate(rows: list[dict], calls: list[Inference]) -> dict:
                 claims += len(actual)
                 unsupported += len(actual - target)
                 correct += actual == target
+        error = call.error or (None if pred else "invalid_extraction")
         details.append(
             {
                 "id": row["id"],
                 "language": gold.original_language,
                 "valid": pred is not None,
+                "semantic_outcome": outcome(pred, error, diagnostic),
+                "expected_outcome": EXPECTED[LABELS[row["id"]]],
+                "mismatched_fields": ",".join(
+                    key
+                    for key in Facts.model_fields
+                    if pred and values(getattr(pred, key)) != values(getattr(gold, key))
+                ),
                 "diagnostic": diagnostic,
                 "validation_field": call.validation_field,
                 "span_keys": call.span_keys,
@@ -93,7 +103,7 @@ def evaluate(rows: list[dict], calls: list[Inference]) -> dict:
                 "stop_reason": call.stop_reason,
                 "attempts": call.attempts,
                 "service_response": call.service_response,
-                "error": call.error or (None if pred else "invalid_extraction"),
+                "error": error,
                 "people_correct": bool(pred and pred.people_count == gold.people_count),
                 "children_correct": bool(pred and pred.children_count == gold.children_count),
                 "fields_correct": correct,
@@ -247,6 +257,7 @@ def fingerprint(value):
 
 def save(path, metadata, details, status, rows):
     result = summarize(details, rows)
+    result["supplementary"] = breakdown(details, semantic=True)
     result.update(metadata, status=status, evaluated_at=now().isoformat())
     # JSON is the authoritative checkpoint. CSV can be regenerated on resume.
     temp = path.with_suffix(".json.tmp")
@@ -327,7 +338,8 @@ def run(args, parser, folder):
         "calls_per_minute": settings.bedrock_calls_per_minute,
         "retries": retries,
         "correction": correct,
-        "pipeline": "7.2",
+        "pipeline": "7.3",
+        "labels_sha256": fingerprint([LABELS, EXPECTED]),
         "max_invocations": limit * (1 + retries),
     }
     details = previous.get("reports", [])
@@ -363,9 +375,9 @@ def run(args, parser, folder):
             stop = item["error"] in SYSTEMIC
             status = "stopped" if stop else ("complete" if len(details) == limit else "running")
             save(path, metadata, details, status, rows)
-            outcome = item["error"] or "valid"
+            status_label = item["error"] or "valid"
             print(
-                f"[{len(details)}/{limit}] report {row['id']} {outcome} "
+                f"[{len(details)}/{limit}] report {row['id']} {status_label} {item['semantic_outcome']} "
                 f"{item['validation_field'] or ''} {item['diagnostic'] or ''} attempts={item['attempts']}",
                 flush=True,
             )
@@ -377,6 +389,7 @@ def run(args, parser, folder):
         status = "interrupted"
     result = save(path, metadata, details, status, rows)
     print(status, json.dumps(result["summary"]))
+    print("Supplementary", json.dumps(result["supplementary"]))
     print("By language", json.dumps(result["by_language"]))
     if status == "interrupted":
         return 130

@@ -71,4 +71,4 @@ All nine Playwright tests passed. Screenshots from the run remain local in data/
 | Last bed | One approved and one conflict, no remaining bed. |
 | Changed inventory | Stale approval rejected. Fresh approval moved the group from Pitampura to Shalimar Bagh, 145 → 142 free beds. |
 
-Keep these tests separate from the pending live benchmark investigation. No paid inference, cloud provisioning or live evaluation is part of this run.
+The automated suite uses mock inference and local data. The Analytics snapshot comes from a separate historical live evaluation. See the [evaluation guide](ai-evaluation.md) for the distinction between extraction and semantic scores.

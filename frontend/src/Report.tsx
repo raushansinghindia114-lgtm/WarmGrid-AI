@@ -51,6 +51,7 @@ export type Analysis = {
   weather: Weather
   provider: string
   fallback_used: boolean
+  semantic_outcome?: string
   fallback_reason: string
   inference_latency_ms: number | null
   allocation_preview?: Plan
@@ -303,7 +304,18 @@ export default function Report({ mode }: { mode?: string }) {
               <h2>Review extracted details</h2>
               {result.fallback_used && (
                 <div className="notice">
-                  Manual entry required · {label(result.fallback_reason)}. No details were invented.
+                  {result.semantic_outcome === 'CLARIFICATION_REQUIRED' ? (
+                    'Please confirm the group size before continuing.'
+                  ) : result.semantic_outcome === 'IRRELEVANT_INPUT' ? (
+                    'No assistance request identified. Check the report or enter details manually.'
+                  ) : result.semantic_outcome === 'UNSAFE_INPUT' ? (
+                    'Remove instructions and private information before reporting.'
+                  ) : (
+                    <>
+                      Manual entry required · {label(result.fallback_reason)}. No details were
+                      invented.
+                    </>
+                  )}
                 </div>
               )}
               {result.extraction.inferred_fields.length > 0 && (

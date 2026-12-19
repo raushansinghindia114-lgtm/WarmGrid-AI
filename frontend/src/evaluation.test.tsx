@@ -1,6 +1,37 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { Evaluation } from './Analytics'
+import reviewed from '../../docs/benchmarks/bedrock.json'
+
+it('keeps the reviewed live run distinct from semantic scoring and the ordinary subset', () => {
+  render(<Evaluation scores={reviewed} />)
+  expect(screen.getByText(/19 of 30 validated/)).toBeVisible()
+  expect(screen.getByText(/Pipeline 7.2/)).toHaveTextContent('38 calls')
+  expect(screen.getByText(/19 of 21 validated/)).toHaveTextContent('18 matched all 12 fields')
+  expect(screen.getByText(/Semantic outcomes were not measured/)).toBeVisible()
+  fireEvent.change(screen.getByLabelText('Evaluation language'), {
+    target: { value: 'Hinglish' },
+  })
+  expect(screen.getByText(/6 of 10 validated/)).toBeVisible()
+  expect(screen.getByText(/6 of 7 validated/)).toHaveTextContent('5 matched all 12 fields')
+  expect(screen.getByText('59.17%')).toBeVisible()
+})
+
+it('shows supplementary recall only for a run with semantic outcomes', () => {
+  render(
+    <Evaluation
+      scores={{
+        Overall: {
+          ordinary_attempted: 7,
+          semantic_accuracy: 0.8,
+          injection_recall: 0.5,
+        },
+      }}
+    />,
+  )
+  fireEvent.click(screen.getByText(/Semantic outcomes · 80% correct/))
+  expect(screen.getByText('50%')).toBeVisible()
+})
 
 it('keeps live evaluation pending when no aggregate was imported', () => {
   render(<Evaluation />)

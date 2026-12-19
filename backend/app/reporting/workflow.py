@@ -12,6 +12,7 @@ from ..config import Settings
 from . import bedrock
 from .contracts import QUESTIONS, AnalysisInput, Extraction, missing
 from .examples import fixture
+from .outcomes import Outcome, outcome, source_issue
 from .priority import assess, explain
 from .weather import Weather, WeatherService
 
@@ -39,6 +40,13 @@ def validate_input(state: State):
         update["inference"] = bedrock.Inference("manual")
     elif bedrock.UNSAFE.search(body.text):
         update["inference"] = bedrock.Inference("manual", error="unsafe_input")
+    elif issue := source_issue(body.text):
+        update["inference"] = bedrock.Inference(
+            "manual",
+            error="invalid_extraction",
+            diagnostic=issue.reason,
+            validation_field=issue.field,
+        )
     return update
 
 
@@ -112,7 +120,9 @@ def generate_explanation(state: State):
 def prepare_human_review(state: State, runtime: Runtime[Context]):
     call = state["inference"]
     facts = state["extraction"]
+    decision = outcome(facts, call.error, call.diagnostic)
     result = {
+        "semantic_outcome": decision,
         "report_id": state["body"].report_id,
         "extraction": facts,
         "missing_fields": facts.missing_information,
@@ -134,7 +144,7 @@ def prepare_human_review(state: State, runtime: Runtime[Context]):
         "fallback_used": bool(call.error),
         "fallback_reason": call.error,
         "next_action": "manual_entry"
-        if call.error
+        if call.error and decision != Outcome.CLARIFICATION_REQUIRED
         else "clarify"
         if facts.missing_information
         else "human_review",

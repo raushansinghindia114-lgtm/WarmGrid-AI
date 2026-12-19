@@ -159,7 +159,7 @@ Open [the dashboard](http://127.0.0.1:5173/). Check **API online** in the sideba
 | `/requests` | Search or filter, then open a detail drawer to review a pending group or manage a reservation. |
 | `/shelters`, `/volunteers` | Inspect inventory and availability. Edit simulated free beds and status in a shelter drawer. Volunteers are read-only. |
 | `/allocation` | Select reviewed groups and preview optimized or greedy recommendations, or compare both. Review proposed straight lines and reasons before approving. Cancel a reservation to release beds. |
-| `/analytics` | Compare stored synthetic runs by workload and scenario. Live AI evaluation is pending. |
+| `/analytics` | Compare allocation benchmarks and review the saved Sydney Nova Micro evaluation by language. |
 | `/demo` | Run isolated scenarios without changing the seeded inventory. |
 | `/guide` | Read the original prototype and role descriptions. |
 
@@ -189,6 +189,8 @@ Invoke-RestMethod "$api/demo/analyze-report" -Method Post -ContentType 'applicat
 ```
 
 Try B for Hindi or C for a missing group size. See the [workflow and API examples](docs/ai-workflow.md) for corrections, approval, opt-in weather and Bedrock configuration. The [evaluation guide](docs/ai-evaluation.md) explains the 30 synthetic annotations, failure-inclusive metrics, paid request limits and resumable JSON checkpoints. **Priority scores are illustrative hackathon heuristics without medical validation.** The server creates a reviewed simulation request only after confirmation. Allocation preview and reservation approval remain separate.
+
+Analytics includes a numeric snapshot of the Phase 7.2 live run on synthetic inputs. It validated 19 of 30 reports. Within the 21 ordinary reports, 18 matched all 12 fields. Phase 7.3 adds a separate semantic outcome to report analysis and future evaluations. No Phase 7.3 live score is available. Opening Analytics requires no inference.
 
 ## Allocation engine and shared proposals
 

@@ -214,7 +214,17 @@ def extract(payload: dict, text: str, *, warnings: list[str] | None = None) -> E
         put("location_text", quote(source, landmark), landmark)
     elif (
         (
-            (m := re.match(r"([^,.!?।]{1,80}?) (?:ke paas|के पास) ", text, re.IGNORECASE))
+            (
+                m := re.match(
+                    r"([^,.!?।]{1,80}?) (?:par|पर|ke bahar|के बाहर) "
+                    r"(?=(?:log|लोग|people|adults?|children|bachche|बच्चे)(?!\w)|"
+                    + QUANTITY.pattern
+                    + r")",
+                    text,
+                    re.IGNORECASE,
+                )
+            )
+            or (m := re.match(r"([^,.!?।]{1,80}?) (?:ke paas|के पास) ", text, re.IGNORECASE))
             or (
                 m := re.search(
                     r"\bnear (?:the )?([^,.!?]{1,80}?) (?=(?:needs?|requires?|asks? for) )",
@@ -224,6 +234,9 @@ def extract(payload: dict, text: str, *, warnings: list[str] | None = None) -> E
             )
         )
         and not QUANTITY.search(m[1])
+        and not re.search(
+            r"\b(?:family|group|we|they|are|hain|hai|par|at|in)\b|परिवार| हैं", m[1], re.IGNORECASE
+        )
         and not re.search(r"\b(?:or|near|and|not|who|is|are)\b| पर ", m[1], re.IGNORECASE)
     ):
         put("location_text", quote(source, m[1]), m[1])

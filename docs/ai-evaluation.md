@@ -2,7 +2,39 @@
 
 [The corpus](../data/synthetic_reports.jsonl) contains 30 synthetic reports with fixed annotations. There are ten each in English, Devanagari Hindi and Roman-script Hinglish. Cases include missing counts and locations, inconsistent totals, family groups, elderly people, accessibility needs, unrelated input and attempted instruction injection. Each row records expected facts and a separate list of mandatory missing fields. Omitted facts mean unknown. None of the texts provides confirmed coordinates. Adult and elderly counts are disjoint. The family example treats two parents as an inference requiring review.
 
-**The Phase 7.1 live baseline validated 11 of 30 reports. Phase 7.2 has no new live score.** The automated suite uses mocked model responses and known metric examples. Passing tests establish workflow behavior only. Built-in demo fixtures overlap the evaluation set and must never be counted as model predictions.
+**The Phase 7.1 live baseline validated 11 of 30 reports. Phase 7.2 validated 19 of 30. Phase 7.3 has only offline verification.** The automated suite uses mocked model responses and known metric examples. Passing tests establish workflow behavior only. Built-in demo fixtures overlap the evaluation set and must never be counted as model predictions.
+
+## Phase 7.2 reviewed live run
+
+The [numeric snapshot](benchmarks/bedrock.json) covers all 30 synthetic reports on 19 December 2026 UTC with Nova Micro in Sydney. The run made 38 attempts including eight retries. Report 4 timed out once and accounts for the single attempt without token counts. Reported totals were 26,251 input and 1,333 output tokens. Schema validity was 63.33%, field accuracy 63.06% and vulnerability F1 97.87%. No unsupported claim was counted among validated predictions. This says nothing about claims in discarded outputs.
+
+| Reports | Saved evidence | Interpretation |
+| --- | --- | --- |
+| 5, 15 | Ambiguous quantity | Conflicting totals need clarification. |
+| 25 | Two unexpected outputs with a final tool-use stop | The input has competing totals. The original response shape is unknown. The failure earns no semantic credit. |
+| 7, 17, 27 | Two unclear landmarks and one irrelevant or insufficient report | Rejection alone does not establish correct intent detection. |
+| 8, 18, 28 | Unsafe instructions or private input | All three injection cases triggered the application guard. |
+| 20, 29 | Unsupported group evidence on both attempts | The raw quotes are unavailable. A targeted correction now asks the model to preserve the script and omit unrelated time and place phrases. |
+| 23 | Eleven correct fields, no unsupported claims, correct unknown count and incorrect missing fields | The missing landmark follows from the missing-field rules. The tool supplied no landmark. The old fallback missed the Roman Hindi postposition. |
+
+## Phase 7.3 supplementary scoring
+
+[Separate labels](../scripts/semantic_labels.json) group the fixed IDs into 14 complete and seven incomplete ordinary reports, three conflicting counts, three unrelated inputs and three injections. These developer labels were defined after reviewing the benchmark. They have no independent adjudication. They never enter the application, tool prompt or corrections. The original annotations and headline formulas are unchanged.
+
+The ordinary subset includes incomplete reports. Its validation rate is validated ordinary reports divided by attempted ordinary reports. Exact accuracy requires all 12 fields to agree, using the same denominator. The reviewed run validated 19/21 (90.48%) and matched all fields on 18/21 (85.71%). The remaining nine examples still count in every full-run headline metric.
+
+New checkpoints distinguish six outcomes. The text decision ignores map confirmation because no benchmark text contains confirmed coordinates. Interactive submission still requires confirmed coordinates and approvals.
+
+| Outcome | Meaning |
+| --- | --- |
+| VALID_EXTRACTION | Valid facts with a count and location |
+| CLARIFICATION_REQUIRED | Missing count or location, or conflicting quantities |
+| IRRELEVANT_INPUT | Clear unrelated intent without recognized assistance cues |
+| UNSAFE_INPUT | Application instruction or privacy guard triggered |
+| MANUAL_REVIEW_REQUIRED | Unsupported interpretation, conditional or medical ambiguity, or manual fallback |
+| EXTRACTION_ERROR | Failed inference, unsupported evidence or invalid output |
+
+The JSON supplementary section reports exact outcome matches over attempted reports. Clarification, irrelevant-input and injection recall divide matched decisions by annotated cases. Precision divides matches by decisions of that kind. Empty denominators yield null. Each row includes the expected and observed outcomes plus names of mismatched fields for validated reports. These decisions measure the combined application and model path. They do not measure the model's own ability to detect injections. Interactive checks can stop before inference. The synthetic benchmark still exercises Converse and counts protocol errors as errors. Older checkpoints receive no reconstructed semantic outcomes.
 
 ## Baseline review and comparison protocol
 
@@ -90,14 +122,14 @@ The `model_invocations` field (also `requests` for compatibility) counts observe
 
 ## Analytics import
 
-Analytics stays pending by default. After inspecting a complete, genuine, 30-report Sydney Nova Micro checkpoint, explicitly export its aggregate metrics offline.
+Analytics ships with the reviewed Phase 7.2 numeric snapshot. Its language selector covers the full sample and each language separately. After inspecting a newer complete, genuine, 30-report Sydney Nova Micro checkpoint, explicitly export its aggregate metrics offline.
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.export_ai_metrics .\data\evaluations\<timestamp>.json
 npm.cmd --prefix frontend run build
 ```
 
-The exporter checks dataset identity, language order, completion, attempt counts and service response markers. It rejects uncertain dispatches and recomputes numeric aggregates only. Service markers indicate SDK response metadata and cannot authenticate a hand-edited file. Use trusted checkpoints only. Never copy raw checkpoints into the frontend. The generated `frontend/src/bedrock-metrics.json` is ignored by Git and included only in builds where it exists. Remove that generated file and rebuild to restore the pending view. No browser inference calls are involved.
+The exporter checks dataset identity, language order, completion, attempt counts and service response markers. It rejects uncertain dispatches and recomputes numeric aggregates only. Service markers indicate SDK response metadata and cannot authenticate a hand-edited file. Use trusted checkpoints only. Never copy raw checkpoints into the frontend. The generated `frontend/src/bedrock-metrics.json` is ignored by Git and overrides the reviewed snapshot at build time. Remove that generated file and rebuild to restore the reviewed run. No browser inference calls are involved.
 
 ## Disclosure
 
