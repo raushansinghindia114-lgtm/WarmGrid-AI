@@ -4,7 +4,13 @@ from collections import Counter
 from unittest.mock import Mock
 
 import pytest
-from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
+from botocore.exceptions import (
+    ClientError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    NoCredentialsError,
+    ReadTimeoutError,
+)
 
 from backend.app.reporting import bedrock
 from backend.app.reporting.bedrock import Inference
@@ -182,7 +188,7 @@ def test_transient_recovery(runner):
 def offline(runner, monkeypatch):
     run, _, pause = runner
     client = Mock()
-    monkeypatch.setattr(bedrock, "runtime", lambda _: client)
+    monkeypatch.setattr(bedrock, "runtime", lambda _, *, timeouts: client)
     monkeypatch.setattr(evaluate_ai, "invoke", bedrock.invoke)
     monkeypatch.setenv("AWS_REGION", "ap-southeast-2")
     monkeypatch.setenv("BEDROCK_MODEL_ID", "amazon.nova-micro-v1:0")
@@ -334,3 +340,68 @@ def test_correction_shares_checkpoint_and_retry_budget(offline):
     pause.assert_called_once_with(20)
     run("--resume", str(path))
     assert converse.call_count == 2
+
+
+def test_timeout_profiles_and_diagnostics(runner, monkeypatch):
+    run, _, _ = runner
+    session = Mock()
+    monkeypatch.setattr(bedrock.boto3, "Session", session)
+    monkeypatch.setattr(evaluate_ai, "invoke", bedrock.invoke)
+    bedrock.runtime(evaluate_ai.Settings(_env_file=None))
+    client = session.return_value.client
+    config = client.call_args.kwargs["config"]
+    assert (config.connect_timeout, config.read_timeout) == (2, 11)
+    client.return_value.converse.side_effect = [
+        ConnectTimeoutError(endpoint_url="private"),
+        ReadTimeoutError(endpoint_url="private"),
+        ClientError({"Error": {"Code": "ModelTimeoutException"}}, "Converse"),
+        response({"language": "Hindi", "group": "दो बुजुर्ग"}),
+    ]
+    _, path, result = run("--limit", "2", "--retries", "1")
+    for call in client.call_args_list[1:]:
+        config = call.kwargs["config"]
+        assert (config.connect_timeout, config.read_timeout) == (10, 30)
+        assert config.retries["total_max_attempts"] == 1
+    first, second = result["reports"]
+    assert first["diagnostic"] == "read_timeout" and "connect_timeout" in first["retry_diagnostics"]
+    assert "model_timeout" in second["retry_diagnostics"] and second["valid"]
+    assert result["status"] == "complete" and result["summary"]["failed"] == 1
+    assert result["summary"]["model_invocations"] == 4 and "private" not in path.read_text()
+
+
+def test_consecutive_timeouts_and_legacy_resume(runner):
+    run, fake, _ = runner
+    timeout = Inference("bedrock", error="timeout")
+    fake.side_effect = [timeout, timeout, KeyboardInterrupt()]
+    _, path, partial = run("--limit", "8", "--retries", "1")
+    partial.pop("timeout_policy")
+    partial["status"] = "stopped"
+    path.write_text(json.dumps(partial))
+    fake.side_effect = [timeout, timeout, good(evaluate_ai.dataset()[2]), *([timeout] * 6)]
+    _, _, result = run("--resume", str(path))
+    assert result["reports"][:1] == partial["reports"]
+    assert result["timeout_policy"]["from_report_index"] == 1
+    assert result["status"] == "stopped" and result["summary"]["attempted"] == 6
+    assert result["summary"]["failed"] == 5 and result["summary"]["model_invocations"] == 11
+    fake.side_effect = [Inference("bedrock", error="access_denied")]
+    _, _, stopped = run("--resume", str(path))
+    assert stopped["summary"]["attempted"] == 7 and stopped["status"] == "stopped"
+
+
+def test_checkpoint_lock_retries_only_rename(runner, monkeypatch):
+    run, fake, pause = runner
+    fake.return_value = good(evaluate_ai.dataset()[0])
+    replace = evaluate_ai.Path.replace
+    blocked = False
+
+    def locked_once(temp, target):
+        nonlocal blocked
+        if fake.called and not blocked:
+            blocked = True
+            raise PermissionError
+        return replace(temp, target)
+
+    monkeypatch.setattr(evaluate_ai.Path, "replace", locked_once)
+    code, _, result = run("--limit", "1")
+    assert code == 0 and fake.call_count == result["summary"]["model_invocations"] == 1
+    pause.assert_called_once_with(0.1)

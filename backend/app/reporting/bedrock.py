@@ -112,7 +112,7 @@ class Inference:
     service_response: bool = False
 
 
-def runtime(settings: Settings):
+def runtime(settings: Settings, *, timeouts=(CONNECT_SECONDS, READ_SECONDS)):
     region = settings.aws_region
     # Lambda supplies short-lived credentials via the execution role.
     session = (
@@ -123,8 +123,8 @@ def runtime(settings: Settings):
     return session.client(
         "bedrock-runtime",
         config=Config(
-            connect_timeout=CONNECT_SECONDS,
-            read_timeout=READ_SECONDS,
+            connect_timeout=timeouts[0],
+            read_timeout=timeouts[1],
             retries={"mode": "standard", "total_max_attempts": 1},
             ignore_configured_endpoint_urls=True,
         ),
@@ -132,12 +132,16 @@ def runtime(settings: Settings):
 
 
 def _attempt(
-    text: str, settings: Settings, correction: str, before_call: Callable[[], None] | None
+    text: str,
+    settings: Settings,
+    correction: str,
+    before_call: Callable[[], None] | None,
+    timeouts: tuple[int, int] | None = None,
 ) -> Inference:
     result = Inference("bedrock", model_id=settings.bedrock_model_id, attempts=0)
     started = perf_counter()
     try:
-        client = runtime(settings)
+        client = runtime(settings, timeouts=timeouts) if timeouts else runtime(settings)
         if before_call:
             checkpoint_start = perf_counter()
             before_call()
@@ -261,6 +265,8 @@ def _attempt(
             "ValidationException": "incompatible_model",
             "ResourceNotFoundException": "model_unavailable",
         }.get(exc.response["Error"]["Code"], "bedrock_error")
+        if result.error == "timeout":
+            result.diagnostic = "model_timeout"
     except (
         NoCredentialsError,
         PartialCredentialsError,
@@ -271,8 +277,11 @@ def _attempt(
         result.error = "authentication_failed"
     except (EndpointConnectionError, ConnectionClosedError):
         result.error = "service_unavailable"
-    except (ReadTimeoutError, ConnectTimeoutError):
+    except (ReadTimeoutError, ConnectTimeoutError) as exc:
         result.error = "timeout"
+        result.diagnostic = (
+            "connect_timeout" if isinstance(exc, ConnectTimeoutError) else "read_timeout"
+        )
     except BotoCoreError:
         result.error = "bedrock_unavailable"
     except (KeyError, TypeError, IndexError, AttributeError):
@@ -313,11 +322,17 @@ def correction_for(call: Inference) -> str:
 
 
 def invoke(
-    text: str, settings: Settings, *, retry=False, before_call=None, correction=""
+    text: str,
+    settings: Settings,
+    *,
+    retry=False,
+    before_call=None,
+    correction="",
+    timeouts: tuple[int, int] | None = None,
 ) -> Inference:
     started = perf_counter()
-    first = _attempt(text, settings, correction, before_call)
-    if not retry or correction:
+    first = _attempt(text, settings, correction, before_call, timeouts)
+    if not retry or correction or timeouts:
         return first
     feedback = correction_for(first)
     if first.error == "throttled":

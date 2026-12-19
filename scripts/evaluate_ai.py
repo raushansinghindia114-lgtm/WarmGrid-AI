@@ -16,7 +16,6 @@ from typing import get_args
 from backend.app.config import Settings
 from backend.app.models import now
 from backend.app.reporting.bedrock import (
-    ATTEMPT_SECONDS,
     INFERENCE_CONFIG,
     SYSTEM,
     Inference,
@@ -170,9 +169,11 @@ def metrics(details, requested):
     return summary
 
 
-# Failed extractions count as completed reports. Retry only transient service failures.
+EVALUATION_TIMEOUTS = (10, 30)
+ATTEMPT_SECONDS = sum(EVALUATION_TIMEOUTS)
+TIMEOUT_LIMIT = 3
 TRANSIENT = {"throttled", "timeout", "service_unavailable"}
-SYSTEMIC = TRANSIENT | {
+SYSTEMIC = (TRANSIENT - {"timeout"}) | {
     "access_denied",
     "authentication_failed",
     "model_unavailable",
@@ -207,7 +208,8 @@ def scored(row, history, *, unknown=False):
 def run_report(row, settings, delay, retries, checkpoint, correct=False):
     history = []
     feedback = ""
-    deadline = monotonic() + 120
+    # Allow two 40s calls plus a 30s delay, or three calls plus 30s/60s backoff.
+    deadline = monotonic() + (220 if retries == 2 else 120)
 
     def before_call():
         checkpoint(scored(row, history, unknown=True))
@@ -220,7 +222,13 @@ def run_report(row, settings, delay, retries, checkpoint, correct=False):
             sleep(wait)
             if monotonic() + ATTEMPT_SECONDS > deadline:
                 break
-        call = invoke(row["text"], settings, before_call=before_call, correction=feedback)
+        call = invoke(
+            row["text"],
+            settings,
+            before_call=before_call,
+            correction=feedback,
+            timeouts=EVALUATION_TIMEOUTS,
+        )
         history.append(call)
         detail = scored(row, history)
         if feedback or index == retries:
@@ -255,6 +263,16 @@ def fingerprint(value):
     return sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def replace_checkpoint(temp: Path, target: Path):
+    # A Windows reader may briefly block atomic replacement. Retry only the rename.
+    for pause in (0.1, 0.2, 0.4, 0.8):
+        try:
+            return temp.replace(target)
+        except PermissionError:
+            sleep(pause)
+    return temp.replace(target)
+
+
 def save(path, metadata, details, status, rows):
     result = summarize(details, rows)
     result["supplementary"] = breakdown(details, semantic=True)
@@ -262,14 +280,14 @@ def save(path, metadata, details, status, rows):
     # JSON is the authoritative checkpoint. CSV can be regenerated on resume.
     temp = path.with_suffix(".json.tmp")
     temp.write_text(json.dumps(result, indent=2), encoding="utf-8")
-    temp.replace(path)
+    replace_checkpoint(temp, path)
     if details:
         temp = path.with_suffix(".csv.tmp")
         with temp.open("w", newline="", encoding="utf-8") as out:
             writer = csv.DictWriter(out, fieldnames=list(details[0]))
             writer.writeheader()
             writer.writerows(details)
-        temp.replace(path.with_suffix(".csv"))
+        replace_checkpoint(temp, path.with_suffix(".csv"))
     return result
 
 
@@ -352,10 +370,23 @@ def run(args, parser, folder):
         parser.error("Incompatible checkpoint. Check version, configuration, dataset and limit.")
     print(f"Checkpoint: {path}", flush=True)
     print(f"Maximum Converse calls including retries: {metadata['max_invocations']}", flush=True)
+    print(
+        f"Remaining reports: {limit - len(details)}. At most {(limit - len(details)) * (1 + retries)} more calls.",
+        flush=True,
+    )
     if len(details) == limit and previous["status"] in {"complete", "stopped"}:
         print(previous["status"], json.dumps(previous["summary"]))
         print("By language", json.dumps(previous["by_language"]))
         return int(any(not item["valid"] for item in details))
+    # Phase 7.3 checkpoints have no network policy. Keep their rows unchanged.
+    metadata["timeout_policy"] = {
+        "connect_seconds": EVALUATION_TIMEOUTS[0],
+        "read_seconds": EVALUATION_TIMEOUTS[1],
+        "consecutive_reports": TIMEOUT_LIMIT,
+        "from_report_index": previous.get("timeout_policy", {}).get(
+            "from_report_index", len(details)
+        ),
+    }
     status = "complete" if len(details) == limit else "running"
     save(path, metadata, details, status, rows)
     pending = None
@@ -372,7 +403,10 @@ def run(args, parser, folder):
             item = run_report(row, settings, delay, retries, checkpoint, correct)
             details.append(item)
             pending = None
-            stop = item["error"] in SYSTEMIC
+            timeout_streak = len(details) >= TIMEOUT_LIMIT and all(
+                d["error"] == "timeout" for d in details[-TIMEOUT_LIMIT:]
+            )
+            stop = item["error"] in SYSTEMIC or (timeout_streak and len(details) < limit)
             status = "stopped" if stop else ("complete" if len(details) == limit else "running")
             save(path, metadata, details, status, rows)
             status_label = item["error"] or "valid"
@@ -382,6 +416,8 @@ def run(args, parser, folder):
                 flush=True,
             )
             if stop:
+                if timeout_streak:
+                    print("Stopped after three consecutive reports ended in timeout.", flush=True)
                 break
     except KeyboardInterrupt:
         if pending and (not details or details[-1]["id"] != pending["id"]):
