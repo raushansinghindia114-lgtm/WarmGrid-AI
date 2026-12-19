@@ -2,6 +2,16 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { Evaluation } from './Analytics'
 import reviewed from '../../docs/benchmarks/bedrock.json'
+import latest from '../../docs/benchmarks/bedrock-73.json'
+
+it('distinguishes response decisions from validated extractions in the latest run', () => {
+  render(<Evaluation scores={latest} />)
+  expect(screen.getByText(/25 of 30 response decisions correct/)).toHaveTextContent('83.33%')
+  expect(screen.getByText(/17 of 30 validated/)).toBeVisible()
+  expect(screen.getByText(/Pipeline 7.3/)).toHaveTextContent('37 calls')
+  fireEvent.change(screen.getByLabelText('Evaluation language'), { target: { value: 'Hinglish' } })
+  expect(screen.getByText(/7 of 10 response decisions correct/)).toBeVisible()
+})
 
 it('keeps the reviewed live run distinct from semantic scoring and the ordinary subset', () => {
   render(<Evaluation scores={reviewed} />)

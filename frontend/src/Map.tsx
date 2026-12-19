@@ -250,7 +250,7 @@ export function CityMap({
 }: {
   city: City
   small?: boolean
-  pairs?: Pair[]
+  pairs?: Pick<Pair, 'request_id' | 'shelter_id'>[]
 }) {
   const [params] = useSearchParams(),
     [focus, setFocus] = useState(small ? '' : params.get('id') || ''),

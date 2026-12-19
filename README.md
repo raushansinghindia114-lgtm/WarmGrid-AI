@@ -1,22 +1,56 @@
 # WarmGrid AI
 
-WarmGrid AI is a hackathon prototype for coordinating cold-wave assistance and shelter resources. The goal is to connect citizens who notice someone in need, volunteers who can respond, and NGO administrators who manage available space.
+During a cold wave, the closest shelter might have two beds left for a family of four. WarmGrid explores how a coordinator could find a suitable placement while keeping the group together.
 
-**Phase 8 · Sydney public simulation**
+[Try the public demo](https://main.d272owyxhor855.amplifyapp.com) · [Local setup](#local-setup) · [Architecture](docs/architecture.md) · [Testing](docs/testing.md)
 
-[Open WarmGrid AI](https://main.d272owyxhor855.amplifyapp.com) · [Backend health](https://nylf2nup8e.execute-api.ap-southeast-2.amazonaws.com/api/v1/health)
+**Hackathon simulation only.** All demo data is synthetic. No real dispatch, bookings or personal reports. The public demo uses fixed examples and simulated AI. Only the local workflow supports interactive reservations and optional authenticated Bedrock calls.
 
-Public visitors can explore synthetic directories, try fixed simulated reports, and compare recorded allocation runs. Run interactive reservations and replanning locally. The hosted runtime has no paid inference access.
+## Try it in a minute
 
-The React dashboard coordinates synthetic Delhi reports, mapped resources and human-reviewed recommendations. FastAPI supports shelter inventory, request review, volunteers, shared allocation proposals and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
+1. Open **AI Report** and try a fixed multilingual example. Review the group size and missing details.
+2. Open **Allocation Engine** and focus one of the five saved recommendations to see the group and proposed shelter. The map shows straight lines.
+3. In **Analytics**, compare greedy and optimized placements. Scroll down for the saved Bedrock results.
 
-See [local QA and measurements](docs/testing.md) and the [Phase 8 deployment runbook](docs/deployment.md). The public configuration permits synthetic reads and fixed examples only. Run the full transactional demo locally.
+| Synthetic Delhi overview | Read-only placement review |
+| --- | --- |
+| ![Map and request queue](docs/overview.png) | ![Proposed placements](docs/allocation.png) |
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Public demo in Sydney
+    A[React on Amplify] --> B[API Gateway] --> C[FastAPI on Lambda]
+    E[ECR image] -.-> C
+    C -->|Read only| D[(DynamoDB)]
+    C --> F[CloudWatch logs]
+  end
+  subgraph Local simulation
+    G[Report review] --> H[OR-Tools proposal] --> I[Human approval] --> J[(DynamoDB Local)]
+    K[Optional Bedrock extraction] --> G
+  end
+```
+
+The model suggests facts from a report. Deterministic rules check the evidence. The planner considers capacity and group requirements. A recommendation holds no beds until a reviewer approves it locally.
+
+## What we measured
+
+- In one synthetic accessibility scenario with 1,000 requests, OR-Tools placed 2,597 people versus 2,420 for greedy placement. [All benchmark scenarios](docs/allocation-engine.md#measured-benchmark)
+- On 30 synthetic reports, the Bedrock workflow made 25 correct response decisions (83.33%). Only 17 reports yielded validated extractions. Asking for clarification or rejecting unsafe input can be the right decision. [Evaluation and limitations](docs/ai-evaluation.md)
+
+Solo project built with ChatGPT and Codex assistance on design, code, tests, synthetic examples and documentation. The public deployment has unresolved image scan findings and lacks production authentication. [Deployment notes](docs/deployment.md)
+
+<details>
+<summary>Developer reference and local commands</summary>
 
 ## Private live verification
 
 Use the root ignored `.env` for local opt-in. Set `AWS_PROFILE=warmgrid`, `AWS_REGION=ap-southeast-2`, `AWS_DEFAULT_REGION=ap-southeast-2`, `BEDROCK_MODEL_ID=amazon.nova-micro-v1:0` and `AI_MODE=live`. Shell overrides take precedence. The local HTTP endpoint also requires a private `BEDROCK_API_SECRET` of 32 or more characters. Never put it into Vite. The browser supports manual input in this mode. Only an authenticated local client or the explicitly paid [synthetic verifier](docs/ai-evaluation.md) should invoke Bedrock. A failed extraction requires manual input. No automatic switch to fixtures occurs.
 
-For benchmark commands, recovery and the optional offline Analytics export, see [Bedrock evaluation](docs/ai-evaluation.md). No aggregate results ship by default.
+For benchmark commands, recovery and the optional offline Analytics export, see [Bedrock evaluation](docs/ai-evaluation.md). The reviewed numeric snapshot ships by default.
 
 ## What runs today
 
@@ -196,7 +230,7 @@ Invoke-RestMethod "$api/demo/analyze-report" -Method Post -ContentType 'applicat
 
 Try B for Hindi or C for a missing group size. See the [workflow and API examples](docs/ai-workflow.md) for corrections, approval, opt-in weather and Bedrock configuration. The [evaluation guide](docs/ai-evaluation.md) explains the 30 synthetic annotations, failure-inclusive metrics, paid request limits and resumable JSON checkpoints. **Priority scores are illustrative hackathon heuristics without medical validation.** The server creates a reviewed simulation request only after confirmation. Allocation preview and reservation approval remain separate.
 
-Analytics includes a numeric snapshot of the Phase 7.2 live run on synthetic inputs. It validated 19 of 30 reports. Within the 21 ordinary reports, 18 matched all 12 fields. Phase 7.3 adds a separate semantic outcome to report analysis and future evaluations. The later Phase 7.3 run recorded 25/30 correct semantic outcomes and 17/30 validated extractions including two retained timeouts. The hosted snapshot remains explicitly labeled Phase 7.2. Opening Analytics requires no inference.
+Analytics uses the saved 7.3 pipeline run completed with the 7.3.1 timeout fix. Opening it requires no inference.
 
 ## Allocation engine and shared proposals
 
@@ -309,6 +343,4 @@ With DynamoDB Local running and Chrome installed, run `npm.cmd run test:browser`
 
 See [architecture](docs/architecture.md) for the schema and approval boundaries. The [deployment plan](infrastructure/README.md) describes Python 3.12 x86-64 Lambda containers and Amazon ECR. Read [AGENTS.md](AGENTS.md) before contributing. Authenticated review and real-world assistance remain outside this demo. The Simulation button reports the configured AI mode, weather source, shelter provenance, API connectivity and local database environment.
 
-### AWS Winter Hacks 2026 disclosure
-
-ChatGPT and OpenAI Codex assisted development with architecture, code, tests, synthetic examples and documentation. The application uses Amazon Bedrock for optional live extraction. It makes no runtime calls to OpenAI.
+</details>

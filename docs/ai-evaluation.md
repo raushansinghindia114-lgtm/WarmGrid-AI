@@ -2,7 +2,11 @@
 
 [The corpus](../data/synthetic_reports.jsonl) contains 30 synthetic reports with fixed annotations. There are ten each in English, Devanagari Hindi and Roman-script Hinglish. Cases include missing counts and locations, inconsistent totals, family groups, elderly people, accessibility needs, unrelated input and attempted instruction injection. Each row records expected facts and a separate list of mandatory missing fields. Omitted facts mean unknown. None of the texts provides confirmed coordinates. Adult and elderly counts are disjoint. The family example treats two parents as an inference requiring review.
 
-**The Phase 7.1 live baseline validated 11 of 30 reports. Phase 7.2 validated 19 of 30. Phase 7.3 has only offline verification.** The automated suite uses mocked model responses and known metric examples. Passing tests establish workflow behavior only. Built-in demo fixtures overlap the evaluation set and must never be counted as model predictions.
+**The Phase 7.1 live baseline validated 11 of 30 reports. Phase 7.2 validated 19 of 30. Phase 7.3 validated 17 of 30.** The automated suite uses mocked model responses and known metric examples. Passing tests establish workflow behavior only. Built-in demo fixtures overlap the evaluation set and must never be counted as model predictions.
+
+## Current Analytics snapshot
+
+The [saved Sydney Nova Micro run](benchmarks/bedrock-73.json) used pipeline 7.3 and resumed with the 7.3.1 timeout fix. All 30 reports count, including two timeouts. There were 37 attempts. Of 21 ordinary reports, 17 matched all 12 fields. Across all inputs, 25 decisions matched the expected outcome (9/10 English, 9/10 Hindi, 7/10 Hinglish). A correct clarification or refusal can count without producing a validated extraction. The small, synthetic sample cannot establish real-world accuracy.
 
 ## Phase 7.2 reviewed live run
 
@@ -126,7 +130,7 @@ The `model_invocations` field (also `requests` for compatibility) counts observe
 
 ## Analytics import
 
-Analytics ships with the reviewed Phase 7.2 numeric snapshot. Its language selector covers the full sample and each language separately. After inspecting a newer complete, genuine, 30-report Sydney Nova Micro checkpoint, explicitly export its aggregate metrics offline.
+Analytics ships with the reviewed Phase 7.3 numeric snapshot. Its language selector covers the full sample and each language separately. After inspecting a newer complete, genuine, 30-report Sydney Nova Micro checkpoint, explicitly export its aggregate metrics offline.
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.export_ai_metrics .\data\evaluations\<timestamp>.json

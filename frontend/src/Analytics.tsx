@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ResponsiveContainer, BarChart, XAxis, Bar, Tooltip, YAxis, CartesianGrid } from 'recharts'
 import { ChartNoAxesCombined } from 'lucide-react'
 import benchmark from '../../docs/benchmarks/results.json'
-import reviewed from '../../docs/benchmarks/bedrock.json'
+import reviewed from '../../docs/benchmarks/bedrock-73.json'
 import { label, pct, count, duration } from './data'
 import { Select, Stats } from './ui'
 const rows = benchmark.results
@@ -28,7 +28,14 @@ export function Evaluation({ scores }: { scores?: Scores }) {
     )
   return (
     <>
-      <h2>Live Bedrock evaluation</h2>
+      <h2>Saved Bedrock evaluation</h2>
+      {result.semantic_correct != null && (
+        <p>
+          <strong>{result.semantic_correct} of {result.attempted} response decisions correct ({score(result.semantic_accuracy)})</strong>
+          {' '}including appropriate requests for clarification and rejection of unsafe or unrelated input.
+          Schema validity below counts only validated extractions.
+        </p>
+      )}
       <p>
         Amazon Nova Micro · Sydney (ap-southeast-2) · Synthetic reports · {result.validated} of{' '}
         {result.attempted} validated
@@ -98,7 +105,7 @@ export function comparison(size: number, scenario: string) {
     optimized = selected.find((r) => r.strategy === 'optimized')!
   return { greedy, optimized, gain: optimized.allocated_people - greedy.allocated_people }
 }
-export default function Analytics({ comparisonOnly = false }: { comparisonOnly?: boolean }) {
+export default function Analytics() {
   const [size, change] = useState('1000'),
     [scenario, choose] = useState('accessibility')
   const { greedy: g, optimized: o, gain } = comparison(+size, scenario)
@@ -126,8 +133,7 @@ export default function Analytics({ comparisonOnly = false }: { comparisonOnly?:
     <div className="stack">
       <div className="heading">
         <div>
-          <h1>{comparisonOnly ? 'Allocation strategy comparison' : 'Performance analytics'}</h1>
-          {comparisonOnly && <p>Explore recorded synthetic runs. Live planning and approval require the local workspace.</p>}
+          <h1>Performance analytics</h1>
           <p>
             {count(+size)} reports · {count(g.total_people)} people · Synthetic benchmarks ·{' '}
             {rows.length} runs · OR-Tools {benchmark.config.ortools}
@@ -229,11 +235,9 @@ export default function Analytics({ comparisonOnly = false }: { comparisonOnly?:
               </BarChart>
             </ResponsiveContainer>
           </section>
-          {!comparisonOnly && (
-            <section className="panel pad">
-              <Evaluation scores={exportsByPath['./bedrock-metrics.json'] ?? reviewed} />
-            </section>
-          )}
+          <section className="panel pad">
+            <Evaluation scores={exportsByPath['./bedrock-metrics.json'] ?? reviewed} />
+          </section>
         </div>
       </div>
     </div>

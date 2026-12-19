@@ -28,6 +28,7 @@ const LiveMap = lazy(() => import('./Map'))
 const Directory = lazy(() => import('./Directory'))
 const Report = lazy(() => import('./Report'))
 const Engine = lazy(() => import('./Engine'))
+const Recommendations = lazy(() => import('./Recommendations'))
 const Analytics = lazy(() => import('./Analytics'))
 const Demo = lazy(() => import('./Demo'))
 const pages = [
@@ -256,7 +257,7 @@ function Shell() {
                 ) : path === '/map' ? (
                   <LiveMap city={d!} />
                 ) : path === '/allocation' && readOnly ? (
-                  <Analytics comparisonOnly />
+                  <Recommendations city={d!} />
                 ) : path === '/allocation' ? (
                   <Engine city={d!} />
                 ) : path === '/' ? (
