@@ -126,3 +126,26 @@ def test_untrusted_tool_output(monkeypatch, payload):
     client.converse.return_value = response({"toolUse": {"name": "record_facts", "input": payload}})
     call = bedrock.invoke("2 children", Settings(_env_file=None))
     assert call.content is None and call.error == "invalid_extraction"
+
+
+@pytest.mark.parametrize("place", ["bus station", "Central Library"])
+def test_sparse_needs_recover_only_source_evidence(place):
+    text = f"A family near the {place} needs shelter."
+    result = bedrock.extract({"language": "English", "group": "family", "needs": "shelter"}, text)
+    assert result.people_count is None and result.shelter_required is True
+    assert result.location_text == place and result.evidence["shelter_required"] == "needs shelter"
+    assert bedrock.validate_output(result.model_dump_json(), text) == result
+    with pytest.raises(ValueError):
+        bedrock.extract({"language": "English", "landmark": "invented"}, text)
+    with pytest.raises(ValueError):
+        bedrock.extract({"language": "English"}, "A family does not need shelter.")
+
+
+def test_unseen_landmark_and_request():
+    text = "A group near the Clock Tower asks for temporary shelter."
+    result = bedrock.extract({"language": "English", "group": "group"}, text)
+    assert result.people_count is None
+    assert result.evidence == {
+        "location_text": "Clock Tower",
+        "shelter_required": "asks for temporary shelter",
+    }

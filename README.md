@@ -181,7 +181,7 @@ $api = 'http://127.0.0.1:8000/api/v1'
 Invoke-RestMethod "$api/demo/analyze-report" -Method Post -ContentType 'application/json' -Body '{"scenario":"A"}'
 ```
 
-Try B for Hindi or C for a missing group size. See the [workflow and API examples](docs/ai-workflow.md) for corrections, approval, opt-in weather and Bedrock configuration. The [evaluation guide](docs/ai-evaluation.md) explains the 30 synthetic annotations, metrics and explicit paid verification commands. **Priority scores are illustrative hackathon heuristics without medical validation.** The server creates a reviewed simulation request only after confirmation. Allocation preview and reservation approval remain separate.
+Try B for Hindi or C for a missing group size. See the [workflow and API examples](docs/ai-workflow.md) for corrections, approval, opt-in weather and Bedrock configuration. The [evaluation guide](docs/ai-evaluation.md) explains the 30 synthetic annotations, failure-inclusive metrics, paid request limits and resumable JSON checkpoints. **Priority scores are illustrative hackathon heuristics without medical validation.** The server creates a reviewed simulation request only after confirmation. Allocation preview and reservation approval remain separate.
 
 ## Allocation engine and shared proposals
 

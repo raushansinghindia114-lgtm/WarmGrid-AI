@@ -197,3 +197,5 @@ Plan **CloudWatch** metrics for latency, errors, conditional-write conflicts, an
 ### Bedrock extraction boundary
 
 Converse uses a forced record_facts tool as a structured response format only. It cannot execute actions. Nova proposes language and verbatim group, need and landmark spans. The server checks source membership and applies conservative multilingual patterns to normalize supported quantities, needs and landmarks. Unrecognized phrases can leave fields unknown or require manual completion. Counts inferred from parents require review. Schema, evidence and count checks run before the workflow computes missing information. See [verification](ai-evaluation.md). Public status reflects successful HTTP extractions in this worker only. CLI calls do not update it.
+
+The offline scoring code and explicitly authorized live evaluator use the same extraction validator. Persisted benchmark checkpoints contain per-report scoring counts and sanitized diagnostics. Individual failures earn no correctness credit. Quota pacing, retry limits and stop conditions apply to the evaluator independently of interactive submission limits.

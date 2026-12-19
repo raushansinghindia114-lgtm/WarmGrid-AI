@@ -25,7 +25,9 @@ Extract verbatim source passages for human review. Never translate, paraphrase, 
 or output labels or counts alone. Omit unknowns. No identities, contacts, diagnoses,
 coordinates or decisions. Copy all the relevant words including numbers and negations.
 For example for parents with children include the entire phrase mentioning both.
-For needs include every sentence about missing supplies, shelter and exposure."""
+Even without a numeric count, copy the landmark and the group phrase separately.
+For needs include the request verb with its object, missing supplies and exposure.
+Keep the original wording including any negation. Do not shorten a request to a noun."""
 
 FORMATS = {
     "language": "English, Hindi for Devanagari, Hinglish for Hindi in Latin script",
@@ -79,6 +81,7 @@ class Inference:
     attempts: int = 1
     stop_reason: str | None = None
     diagnostic: str | None = None
+    span_keys: str | None = None
 
 
 def runtime(settings: Settings):
@@ -130,6 +133,7 @@ def _attempt(text: str, settings: Settings, correction: str) -> Inference:
             if tool["name"] != "record_facts" or not isinstance(tool["input"], dict):
                 result.error = "unexpected_tool"
             else:
+                result.span_keys = ",".join(k for k in FORMATS if tool["input"].get(k))
                 result.content = extract(tool["input"], text).model_dump_json()
         elif (
             result.stop_reason == "end_turn"
@@ -141,6 +145,10 @@ def _attempt(text: str, settings: Settings, correction: str) -> Inference:
             result.error = "unexpected_output"
         if result.content is not None:
             validate_output(result.content, text)
+    except RecursionError:
+        result.content = None
+        result.error = "invalid_extraction"
+        result.diagnostic = "excessive nesting"
     except ValueError as exc:
         result.content = None
         result.error = "invalid_extraction"
@@ -160,6 +168,7 @@ def _attempt(text: str, settings: Settings, correction: str) -> Inference:
                     "oversize",
                     "mismatched numeric evidence",
                     "ambiguous group",
+                    "ambiguous shelter request",
                     "unrecognized facts",
                     "duplicate key",
                 }
@@ -168,6 +177,12 @@ def _attempt(text: str, settings: Settings, correction: str) -> Inference:
     except ClientError as exc:
         result.error = {
             "ModelErrorException": "model_error",
+            "ExpiredTokenException": "authentication_failed",
+            "ExpiredToken": "authentication_failed",
+            "UnrecognizedClientException": "authentication_failed",
+            "InvalidClientTokenId": "authentication_failed",
+            "ServiceUnavailableException": "service_unavailable",
+            "ServiceQuotaExceededException": "quota_exceeded",
             "AccessDeniedException": "access_denied",
             "ThrottlingException": "throttled",
             "ModelTimeoutException": "timeout",

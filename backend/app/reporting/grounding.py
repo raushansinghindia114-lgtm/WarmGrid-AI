@@ -59,7 +59,17 @@ def extract(payload: dict, text: str) -> Extraction:
 
     if spans.landmark:
         put("location_text", spans.landmark, spans.landmark)
-    elif m := re.match(r"([^,.!?।]{1,80}?)\s+(?:ke paas|के पास)\s", text, re.IGNORECASE):
+    elif (
+        (m := re.match(r"([^,.!?।]{1,80}?)\s+(?:ke paas|के पास)\s", text, re.IGNORECASE))
+        or (
+            m := re.search(
+                r"\bnear\s+(?:the\s+)?([^,.!?]{1,80}?)\s+(?=(?:needs?|requires?|asks? for)\s+)",
+                text,
+                re.IGNORECASE,
+            )
+        )
+        and not re.search(r"\b(?:or|near|and|not|who|is|are)\b", m[1], re.IGNORECASE)
+    ):
         put("location_text", m[1], m[1])
 
     group = spans.group or ""
@@ -109,6 +119,12 @@ def extract(payload: dict, text: str) -> Extraction:
     if m := re.search(r"no blankets|blankets nahi|कंबल नहीं|without blankets", needs, re.IGNORECASE):
         factor("no_blankets", m[0])
         put("required_facilities", ["blankets"], m[0])
+    if re.search(
+        r"\b(?:neither|never|no longer|if|whether|might|may|not)\b.{0,60}\bshelter\b",
+        text,
+        re.IGNORECASE,
+    ):
+        raise ValueError("ambiguous shelter request")
     if m := re.search(
         r"no shelter|rehne ki jagah bhi nahi|rehne ki jagah nahi|रहने की जगह नहीं",
         needs,
@@ -117,7 +133,9 @@ def extract(payload: dict, text: str) -> Extraction:
         factor("no_shelter", m[0])
         put("shelter_required", True, m[0])
     elif m := re.search(
-        r"needs? shelter|shelter chahiye|(?:रहने की जगह|आश्रय) चाहिए", needs, re.IGNORECASE
+        r"\b(?:needs?|requires?|asks? for) (?:temporary )?shelter\b|\bshelter chahiye\b|(?:रहने की जगह|आश्रय) चाहिए",
+        text,
+        re.IGNORECASE,
     ):
         put("shelter_required", True, m[0])
     if m := re.search(
