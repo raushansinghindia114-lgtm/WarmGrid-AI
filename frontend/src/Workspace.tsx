@@ -72,6 +72,7 @@ function Shell() {
     refetchInterval: 30000,
   })
   const provider = useProvider()
+  const readOnly = provider.data?.database !== 'local'
   const sky = useQuery({
     queryKey: ['delhi'],
     queryFn: () => api<Weather>('weather?latitude=28.61&longitude=77.21&confirmed=true'),
@@ -149,6 +150,7 @@ function Shell() {
     )
   const d = city.data,
     independent = ['/analytics', '/demo', '/report'].includes(path)
+  const needsMode = ['/demo', '/report', '/allocation'].includes(path)
   return (
     <Notify.Provider value={notify}>
       <div className={'wg ' + (compact ? 'compact' : '')}>
@@ -233,29 +235,32 @@ function Shell() {
                   city.isPending ? (
                     <Loading />
                   ) : null
-                ) : (path === '/demo' || path === '/report') && provider.isPending ? (
+                ) : needsMode && provider.isPending ? (
                   <Loading />
-                ) : (path === '/demo' || path === '/report') && provider.error ? (
+                ) : needsMode && provider.error ? (
                   <ErrorBox error={provider.error} retry={() => provider.refetch()} />
-                ) : path === '/report' && provider.data?.database === 'public' ? (
-                  <p>
-                    Try the fixed multilingual examples in <Link to="/demo">Demo Lab</Link>.
-                  </p>
+                ) : path === '/report' && readOnly ? (
+                  <>
+                    <Demo readOnly report enabled={provider.data?.enable_demo} />
+                    <Link to="/demo">Demo Lab</Link>
+                  </>
                 ) : path === '/report' ? (
                   <Report mode={provider.data?.mode} />
                 ) : path === '/analytics' ? (
                   <Analytics />
                 ) : path === '/demo' ? (
                   <Demo
-                    readOnly={provider.data?.database === 'public'}
+                    readOnly={readOnly}
                     enabled={provider.data?.enable_demo}
                   />
                 ) : path === '/map' ? (
                   <LiveMap city={d!} />
+                ) : path === '/allocation' && readOnly ? (
+                  <Analytics comparisonOnly />
                 ) : path === '/allocation' ? (
                   <Engine city={d!} />
                 ) : path === '/' ? (
-                  <Overview city={d!} />
+                  <Overview city={d!} readOnly={readOnly} />
                 ) : (
                   <Directory
                     key={path}

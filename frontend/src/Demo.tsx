@@ -442,16 +442,16 @@ function Transaction({ stale }: { stale: boolean }) {
     </section>
   )
 }
-export default function Demo({ readOnly, enabled }: { readOnly?: boolean; enabled?: boolean }) {
+export default function Demo({ readOnly, enabled, report }: { readOnly?: boolean; enabled?: boolean; report?: boolean }) {
   const [tab, set] = useState(0)
   if (enabled === false) return <p>Demo Lab is disabled on this server.</p>
   if (readOnly)
     return (
       <div className="stack">
-        <h1>Demo Lab</h1>
+        <h1>{report ? 'AI Report' : 'Demo Lab'}</h1>
         <p>
-          Fixed synthetic reports only. Run optimization comparisons and isolated transactions
-          locally.
+          Fixed synthetic reports with simulated AI. Compare saved runs in Allocation Engine.
+          See the recorded local demo for reservation races and replanning.
         </p>
         <Languages />
       </div>

@@ -22,6 +22,7 @@ import {
   nearby,
   pct,
   useOperation,
+  useProvider,
 } from './data'
 import { Dialog, Stats, Badge, Select, Meter, Empty, ErrorBox } from './ui'
 type Row = Site | Person | Incident
@@ -62,6 +63,7 @@ export function filterRows(rows: Row[], text: string, filter: string, extra: str
 }
 export const paginate = <T,>(rows: T[], page: number) => rows.slice((page - 1) * 10, page * 10)
 export default function Directory({ city, kind }: { city: City; kind: Kind }) {
+  const local = useProvider().data?.database === 'local'
   const [params, setParams] = useSearchParams(),
     [text, setText] = useState(''),
     [filter, change] = useState(''),
@@ -87,7 +89,7 @@ export default function Directory({ city, kind }: { city: City; kind: Kind }) {
           <p>{rows.length} matching records · simulated Delhi directory</p>
         </div>
         <Link to={req ? '/report' : '/map'} className="btn primary">
-          {req ? 'Report Assistance' : 'Open Live Map'}
+          {req ? (local ? 'Report Assistance' : 'Try sample report') : 'Open Live Map'}
         </Link>
       </div>
       <section className="panel">
@@ -239,6 +241,7 @@ export default function Directory({ city, kind }: { city: City; kind: Kind }) {
   )
 }
 function Details({ row: r, city, close }: { row: Row; city: City; close: () => void }) {
+  const local = useProvider().data?.database === 'local'
   const op = useOperation()
   function save(e: FormEvent<HTMLFormElement>, site: Site) {
     e.preventDefault()
@@ -292,7 +295,7 @@ function Details({ row: r, city, close }: { row: Row; city: City; close: () => v
               Updated: when(r.last_updated),
             }}
           />
-          <form onSubmit={(e) => save(e, r)} className="stack">
+          {local && <form onSubmit={(e) => save(e, r)} className="stack">
             <h3>Update inventory</h3>
             <label>
               Free beds
@@ -331,7 +334,7 @@ function Details({ row: r, city, close }: { row: Row; city: City; close: () => v
             >
               Save inventory
             </button>
-          </form>
+          </form>}
         </>
       ) : (
         <VolunteerInfo row={r} />
@@ -353,6 +356,7 @@ function VolunteerInfo({ row: r }: { row: Person }) {
   )
 }
 function RequestInfo({ r, city, close }: { r: Incident; city: City; close: () => void }) {
+  const local = useProvider().data?.database === 'local'
   const op = useOperation()
   const transitions: Record<string, string[]> = {
     PENDING: ['REVIEWED', 'CANCELLED'],
@@ -388,7 +392,7 @@ function RequestInfo({ r, city, close }: { r: Incident; city: City; close: () =>
           </span>
         ))}
       </div>
-      <div className="actions">
+      {local && <div className="actions">
         {transitions[r.status]?.map((t) => (
           <button key={t} onClick={() => setTarget(t)}>
             Mark {label(t)}
@@ -404,8 +408,8 @@ function RequestInfo({ r, city, close }: { r: Incident; city: City; close: () =>
             Manage reservation
           </Link>
         )}
-      </div>
-      {target && (
+      </div>}
+      {local && target && (
         <Dialog
           title={'Mark request ' + label(target) + '?'}
           busy={op.pending}

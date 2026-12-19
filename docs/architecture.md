@@ -188,7 +188,11 @@ Collect the minimum necessary data. Exclude names, exact locations, free-text re
 
 Keep simulation, demo and browser-test routes isolated. Add authenticated reviewer identity and authorization, validate routing and region restrictions, verify provider access separately, and agree retention, rate limits, observability and map tile capacity before serving real traffic. Pending replacement recommendations still require fresh human approval. See [conflict recovery](allocation-engine.md#conflict-aware-replanning).
 
-### Public demonstration boundary (prepared only)
+### Phase 8 public demonstration in ap-southeast-2
+
+[Open WarmGrid AI](https://main.d272owyxhor855.amplifyapp.com) · [Backend health](https://nylf2nup8e.execute-api.ap-southeast-2.amazonaws.com/api/v1/health)
+
+The public report route opens the fixed synthetic examples. The allocation page uses stored greedy and optimized benchmarks. The local interface retains editable records and transaction controls. The API independently rejects privileged operations. The operator import uses the stack creation timestamp to reproduce synthetic data and conditional inserts to preserve existing rows.
 
 Amplify Hosting serves static assets. The compiled HTTPS API URL points to an API Gateway HTTP API with payload version 2.0. Mangum adapts events to FastAPI in a Python 3.12 x86-64 Lambda image from private ECR. The solver and LangGraph load on demand. CloudWatch receives structured method, route template, status and elapsed time for handled requests. Body, query and exception messages stay out of application logs.
 

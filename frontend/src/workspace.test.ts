@@ -122,7 +122,10 @@ it('aborts malformed cursor loops instead of publishing totals', async () => {
 })
 it('maps network failure to a safe message', async () => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('private detail')))
-  await expect(api('health')).rejects.toThrow('Cannot reach the local API')
+  const message = import.meta.env.VITE_API_BASE_URL?.startsWith('https://')
+    ? 'Cannot reach the API. Please retry.'
+    : 'Cannot reach the local API. Check the server and retry.'
+  await expect(api('health')).rejects.toThrow(message)
 })
 it('preserves conflict status and idempotency headers', async () => {
   const mock = vi

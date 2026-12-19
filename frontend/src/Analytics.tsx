@@ -98,7 +98,7 @@ export function comparison(size: number, scenario: string) {
     optimized = selected.find((r) => r.strategy === 'optimized')!
   return { greedy, optimized, gain: optimized.allocated_people - greedy.allocated_people }
 }
-export default function Analytics() {
+export default function Analytics({ comparisonOnly = false }: { comparisonOnly?: boolean }) {
   const [size, change] = useState('1000'),
     [scenario, choose] = useState('accessibility')
   const { greedy: g, optimized: o, gain } = comparison(+size, scenario)
@@ -126,7 +126,8 @@ export default function Analytics() {
     <div className="stack">
       <div className="heading">
         <div>
-          <h1>Performance analytics</h1>
+          <h1>{comparisonOnly ? 'Allocation strategy comparison' : 'Performance analytics'}</h1>
+          {comparisonOnly && <p>Explore recorded synthetic runs. Live planning and approval require the local workspace.</p>}
           <p>
             {count(+size)} reports · {count(g.total_people)} people · Synthetic benchmarks ·{' '}
             {rows.length} runs · OR-Tools {benchmark.config.ortools}
@@ -228,9 +229,11 @@ export default function Analytics() {
               </BarChart>
             </ResponsiveContainer>
           </section>
-          <section className="panel pad">
-            <Evaluation scores={exportsByPath['./bedrock-metrics.json'] ?? reviewed} />
-          </section>
+          {!comparisonOnly && (
+            <section className="panel pad">
+              <Evaluation scores={exportsByPath['./bedrock-metrics.json'] ?? reviewed} />
+            </section>
+          )}
         </div>
       </div>
     </div>

@@ -2,7 +2,13 @@
 
 WarmGrid AI is a hackathon prototype for coordinating cold-wave assistance and shelter resources. The goal is to connect citizens who notice someone in need, volunteers who can respond, and NGO administrators who manage available space.
 
-**Phase 7 verifies the local simulation and prepares an undeployed, read-only AWS demo.** The React dashboard coordinates synthetic Delhi reports, mapped resources and human-reviewed recommendations. FastAPI supports shelter inventory, request review, volunteers, shared allocation proposals and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
+**Phase 8 · Sydney public simulation**
+
+[Open WarmGrid AI](https://main.d272owyxhor855.amplifyapp.com) · [Backend health](https://nylf2nup8e.execute-api.ap-southeast-2.amazonaws.com/api/v1/health)
+
+Public visitors can explore synthetic directories, try fixed simulated reports, and compare recorded allocation runs. Run interactive reservations and replanning locally. The hosted runtime has no paid inference access.
+
+The React dashboard coordinates synthetic Delhi reports, mapped resources and human-reviewed recommendations. FastAPI supports shelter inventory, request review, volunteers, shared allocation proposals and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
 
 See [local QA and measurements](docs/testing.md) and the [Phase 8 deployment runbook](docs/deployment.md). The public configuration permits synthetic reads and fixed examples only. Run the full transactional demo locally.
 
@@ -34,7 +40,7 @@ For benchmark commands, recovery and the optional offline Analytics export, see 
 │   ├── public/          Local logo and winter illustration
 │   ├── src/             Dashboard, maps, workflow, API client and tests
 │   └── vite.config.ts   React, Tailwind, API proxy and Vitest
-├── infrastructure/      Undeployed public CloudFormation template
+├── infrastructure/      Sydney public CloudFormation template
 ├── scripts/             Smoke check, DUSIB importer and benchmarks
 ├── data/                Data rules and ignored local reports
 ├── docs/architecture.md Current design and future boundaries
@@ -190,7 +196,7 @@ Invoke-RestMethod "$api/demo/analyze-report" -Method Post -ContentType 'applicat
 
 Try B for Hindi or C for a missing group size. See the [workflow and API examples](docs/ai-workflow.md) for corrections, approval, opt-in weather and Bedrock configuration. The [evaluation guide](docs/ai-evaluation.md) explains the 30 synthetic annotations, failure-inclusive metrics, paid request limits and resumable JSON checkpoints. **Priority scores are illustrative hackathon heuristics without medical validation.** The server creates a reviewed simulation request only after confirmation. Allocation preview and reservation approval remain separate.
 
-Analytics includes a numeric snapshot of the Phase 7.2 live run on synthetic inputs. It validated 19 of 30 reports. Within the 21 ordinary reports, 18 matched all 12 fields. Phase 7.3 adds a separate semantic outcome to report analysis and future evaluations. No Phase 7.3 live score is available. Opening Analytics requires no inference.
+Analytics includes a numeric snapshot of the Phase 7.2 live run on synthetic inputs. It validated 19 of 30 reports. Within the 21 ordinary reports, 18 matched all 12 fields. Phase 7.3 adds a separate semantic outcome to report analysis and future evaluations. The later Phase 7.3 run recorded 25/30 correct semantic outcomes and 17/30 validated extractions including two retained timeouts. The hosted snapshot remains explicitly labeled Phase 7.2. Opening Analytics requires no inference.
 
 ## Allocation engine and shared proposals
 
@@ -301,7 +307,7 @@ With DynamoDB Local running and Chrome installed, run `npm.cmd run test:browser`
 
 ## Scope and next steps
 
-See [architecture](docs/architecture.md) for the schema and approval boundaries. The [deployment plan](infrastructure/README.md) describes Python 3.12 x86-64 Lambda containers and Amazon ECR. Read [AGENTS.md](AGENTS.md) before contributing. Authenticated review, real-world assistance and deployment remain outside Phase 7. The Simulation button reports the configured AI mode, weather source, shelter provenance, API connectivity and local database environment.
+See [architecture](docs/architecture.md) for the schema and approval boundaries. The [deployment plan](infrastructure/README.md) describes Python 3.12 x86-64 Lambda containers and Amazon ECR. Read [AGENTS.md](AGENTS.md) before contributing. Authenticated review and real-world assistance remain outside this demo. The Simulation button reports the configured AI mode, weather source, shelter provenance, API connectivity and local database environment.
 
 ### AWS Winter Hacks 2026 disclosure
 

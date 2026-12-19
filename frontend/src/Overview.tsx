@@ -44,7 +44,7 @@ export function overviewData(city: City) {
   }
 }
 const colors = ['#0d9488', '#4f83e5', '#f59e0b', '#8b5cf6', '#16a34a', '#db657a', '#94a3b8']
-export default function Overview({ city }: { city: City }) {
+export default function Overview({ city, readOnly }: { city: City; readOnly?: boolean }) {
   const { summary: s } = city,
     { urgent, rows, status, used } = overviewData(city)
   const cards = [
@@ -107,11 +107,11 @@ export default function Overview({ city }: { city: City }) {
         <div className="actions">
           <Link className="btn" to="/allocation">
             <Workflow />
-            Run Optimization
+            {readOnly ? 'Compare strategies' : 'Run Optimization'}
           </Link>
           <Link className="btn primary" to="/report">
             <Plus />
-            Report Assistance
+            {readOnly ? 'Try sample report' : 'Report Assistance'}
           </Link>
         </div>
       </div>
