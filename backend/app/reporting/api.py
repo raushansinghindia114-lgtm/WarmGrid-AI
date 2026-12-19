@@ -14,7 +14,6 @@ from .contracts import AnalysisInput, AssessmentInput, Coordinates, Review
 from .examples import EXAMPLES, Demo, demo_id, preview_demo
 from .review import REVIEWER, approve
 from .weather import Weather, WeatherService
-from .workflow import analyze
 
 router = APIRouter(prefix="/api/v1", tags=["Simulated reporting"])
 weather = WeatherService()
@@ -62,7 +61,10 @@ def analyze_report(
     secret: Annotated[str | None, Header(alias="X-Bedrock-Key")] = None,
 ):
     """Submit text or corrected facts. The server never persists analysis."""
+    from .workflow import analyze
+
     settings = request.app.state.settings
+
     if settings.ai_mode == "live" and body.text:
         allow_inference(request, secret)
     result = analyze(body, settings, weather)
@@ -110,6 +112,8 @@ def conditions(
 @router.post("/priority/assess")
 def advisory(body: AssessmentInput, request: Request):
     """Score structured facts without invoking a model or accepting client weather."""
+    from .workflow import analyze
+
     return analyze(AnalysisInput(**body.model_dump()), request.app.state.settings, weather)
 
 
@@ -123,7 +127,8 @@ def status(request: Request):
         "weather_mode": settings.weather_mode,
         "simulation_mode": True,
         "inference_access": "verified" if counters["validated_bedrock"] else "unverified",
-        "database": "local",
+        "database": "public" if settings.warmgrid_env == "production" else "local",
+        "enable_demo": settings.enable_demo,
         "browser_test": settings.warmgrid_env == "test"
         and settings.dynamodb_table.startswith("warmgrid-e2e-"),
         "live_api_configured": bool(
@@ -147,6 +152,8 @@ def metrics():
 @router.post("/demo/analyze-report")
 def demo(body: Demo, request: Request):
     """Run synthetic A, B or C. Approve explicitly for an isolated, non-reservable plan."""
+    from .workflow import analyze
+
     settings = request.app.state.settings.model_copy(
         update={"weather_mode": "simulated", "ai_mode": "mock"}
     )

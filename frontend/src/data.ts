@@ -211,7 +211,12 @@ export async function api<T>(
       signal: AbortSignal.timeout(35000),
     })
   } catch {
-    throw new APIError(0, 'Cannot reach the local API. Check the server and retry.')
+    throw new APIError(
+      0,
+      base.startsWith('/')
+        ? 'Cannot reach the local API. Check the server and retry.'
+        : 'Cannot reach the API. Please retry.',
+    )
   }
   const result = await res.json().catch(() => null)
   if (!res.ok || !result || typeof result !== 'object' || Array.isArray(result))
@@ -265,9 +270,13 @@ export const useProvider = () =>
   useQuery({
     queryKey: ['provider'],
     queryFn: () =>
-      api<{ mode: string; weather_mode: string; database: string; inference_access: string }>(
-        'ai/status',
-      ),
+      api<{
+        mode: string
+        weather_mode: string
+        database: string
+        enable_demo: boolean
+        inference_access: string
+      }>('ai/status'),
   })
 export const Notify = createContext<(s: string) => void>(() => {})
 export function useOperation() {

@@ -16,7 +16,7 @@ const snap = async (p, name) => {
       .catch(() => console.warn('Tile timeout', name))
     await p.waitForTimeout(450)
   }
-  await p.screenshot({ path: '../data/phase6/' + name + '.png', fullPage: true })
+  await p.screenshot({ path: '../data/phase7/' + name + '.png', fullPage: true })
 }
 const read = async (p, path) => {
   const response = await p.request.get('/api/v1/' + path)
@@ -114,6 +114,24 @@ test('review a simulated family, reserve once and release the same beds', async 
   for (const path of ['confirm-report', 'preview', 'confirm', 'cancel'])
     expect(posts.filter((url) => url.endsWith('/' + path))).toHaveLength(1)
 })
+test('public status offers fixed examples and hides local transaction controls', async ({
+  page: p,
+}) => {
+  await p.route('**/ai/status', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), database: 'public' } })
+  })
+  await p.goto('/report')
+  await expect(p.getByText(/Read-only synthetic demo/)).toBeVisible()
+  await expect(p.getByLabel('Incident report')).toHaveCount(0)
+  await p.locator('main').getByRole('link', { name: 'Demo Lab' }).click()
+  await expect(button(p, 'Extract details')).toBeVisible()
+  await expect(button(p, 'Run Greedy')).toHaveCount(0)
+  await expect(p.getByRole('button', { name: /Last bed|Stale proposal/ })).toHaveCount(0)
+  await button(p, 'Extract details').click()
+  await button(p, 'Approve demo & preview').click()
+  await expect(p.getByText(/people recommended/)).toBeVisible()
+})
 test('exercise all isolated demonstrations', async ({ page: p }) => {
   await p.goto('/demo')
   const click = (name) => button(p, name).click()
@@ -163,6 +181,7 @@ test('navigate, filter directories, open details and inspect proposed conflicts'
   await button(p, 'Collapse sidebar').click()
   await button(p, 'Collapse sidebar').click()
   await nav('Live Map')
+  await p.reload()
   await p.getByRole('checkbox', { name: 'Volunteers' }).uncheck()
   await button(p, 'Toggle fullscreen').click()
   await p.keyboard.press('Escape')
@@ -233,7 +252,9 @@ test('report corrections, unrecognized input and missing information', async ({ 
   await expect(p.getByText(/Manual entry required/)).toBeVisible()
   await expect(p.getByLabel('People count')).toHaveValue('')
 })
-test('show a loading state and a retriable error without invented statistics', async ({ page: p }) => {
+test('show a loading state and a retriable error without invented statistics', async ({
+  page: p,
+}) => {
   await p.route('**/dashboard/summary', (route) =>
     route.fulfill({ status: 503, json: { error: { message: 'Unavailable inventory' } } }),
   )
@@ -244,6 +265,22 @@ test('show a loading state and a retriable error without invented statistics', a
   await p.unroute('**/dashboard/summary')
   await button(p, 'Retry').click()
   await expect(p.locator('.kpi')).toHaveCount(4)
+})
+test('explain slow and failed basemap loads without hiding inventory', async ({ page: p }) => {
+  let release
+  const blocked = new Promise((resolve) => { release = resolve })
+  await p.route('https://tile.openstreetmap.org/**', async (route) => {
+    await blocked
+    await route.abort()
+  })
+  try {
+    await p.goto('/map', { waitUntil: 'domcontentloaded' })
+    await expect(p.getByText('Map tiles are loading slowly')).toBeVisible({ timeout: 30000 })
+  } finally {
+    release()
+  }
+  await expect(p.getByText(/Map tiles unavailable/)).toBeVisible()
+  await expect(p.locator('.leaflet-marker-icon').first()).toBeVisible()
 })
 test('fit the workspace at five viewport sizes', async ({ page: p }) => {
   await p.goto('/')
@@ -273,14 +310,17 @@ test('fit the workspace at five viewport sizes', async ({ page: p }) => {
       await menu.getByRole('link', { name, exact: true }).click()
       await expect(p.locator('.appHeader strong')).toHaveText(name)
       await expect(p.locator('main h1')).toBeVisible()
-      await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      await p.evaluate(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+      )
       expect(
         await p.evaluate(() => document.documentElement.scrollWidth),
         name + ' ' + width,
       ).toBeLessThanOrEqual(width)
       if (
         name === 'Overview' ||
-        (width === 1440 && ['Live Map', 'Assistance Requests', 'Volunteers', 'Shelters'].includes(name))
+        (width === 1440 &&
+          ['Live Map', 'Assistance Requests', 'Volunteers', 'Shelters'].includes(name))
       ) {
         await p.waitForTimeout(1000)
         const file =
@@ -292,7 +332,7 @@ test('fit the workspace at five viewport sizes', async ({ page: p }) => {
           }[name] || (width === 390 ? 'mobile' : width === 1440 ? 'dashboard' : 'size' + width)
         await snap(p, file)
         if (file === 'dashboard')
-          await p.locator('.queue').screenshot({ path: '../data/phase6/queue.png' })
+          await p.locator('.queue').screenshot({ path: '../data/phase7/queue.png' })
       }
     }
   }
@@ -307,7 +347,9 @@ test('replan once after a second coordinator closes the shelter and require a ne
   const plan = await submit(p, 'Generate preview', 'allocations/preview')
   const a = plan.assignments[0]
   const site = await read(p, 'shelters/' + a.shelter_id)
-  const changed = await p.request.patch('/api/v1/shelters/' + site.id, { data: { status: 'CLOSED' } })
+  const changed = await p.request.patch('/api/v1/shelters/' + site.id, {
+    data: { status: 'CLOSED' },
+  })
   expect(changed.ok()).toBeTruthy()
   let replans = 0
   p.on('request', (r) => {

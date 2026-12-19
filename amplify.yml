@@ -1,0 +1,15 @@
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - nvm use 22
+        - npm --prefix frontend ci
+    build:
+      commands:
+        - node -e "const u=new URL(process.env.VITE_API_BASE_URL);if(u.protocol!=='https:'||u.pathname!=='/api/v1'||u.href!==u.origin+'/api/v1')process.exit(1)"
+        - npm --prefix frontend run build
+  artifacts:
+    baseDirectory: frontend/dist
+    files:
+      - '**/*'

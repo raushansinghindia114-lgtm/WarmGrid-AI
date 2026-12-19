@@ -1,0 +1,134 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: WarmGrid read-only synthetic demonstration in Sydney
+Parameters:
+  ImageUri:
+    Type: String
+    AllowedPattern: '[0-9]{12}\.dkr\.ecr\.ap-southeast-2\.amazonaws\.com/warmgrid-api@sha256:[0-9a-f]{64}'
+  WebOrigin:
+    Type: String
+    AllowedPattern: 'https://[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}'
+  Concurrency:
+    Type: Number
+    Default: 0
+    AllowedValues: [0, 3, 5]
+    Description: Zero omits the reservation for projects with reduced quotas
+Rules:
+  Sydney:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', ap-southeast-2]
+        AssertDescription: Use the Sydney Region
+Conditions:
+  Reserve: !Not [!Equals [!Ref Concurrency, '0']]
+Resources:
+  Inventory:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: warmgrid-public-synthetic
+      BillingMode: PAY_PER_REQUEST
+      OnDemandThroughput:
+        MaxReadRequestUnits: 100
+        MaxWriteRequestUnits: 10
+      AttributeDefinitions:
+        - {AttributeName: kind, AttributeType: S}
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: bucket, AttributeType: S}
+      KeySchema:
+        - {AttributeName: kind, KeyType: HASH}
+        - {AttributeName: id, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: by_state
+          KeySchema:
+            - {AttributeName: bucket, KeyType: HASH}
+            - {AttributeName: id, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+          OnDemandThroughput:
+            MaxReadRequestUnits: 100
+            MaxWriteRequestUnits: 10
+      TimeToLiveSpecification: {AttributeName: expires_at, Enabled: true}
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/warmgrid-public
+      RetentionInDays: 7
+  RuntimeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: SyntheticReads
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:Query, dynamodb:GetItem]
+                Resource: [!GetAtt Inventory.Arn, !Sub '${Inventory.Arn}/index/by_state']
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+  Backend:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: warmgrid-public
+      PackageType: Image
+      Code: {ImageUri: !Ref ImageUri}
+      Architectures: [x86_64]
+      MemorySize: 1024
+      Timeout: 25
+      ReservedConcurrentExecutions: !If [Reserve, !Ref Concurrency, !Ref 'AWS::NoValue']
+      Role: !GetAtt RuntimeRole.Arn
+      Environment:
+        Variables:
+          WARMGRID_ENV: production
+          DYNAMODB_TABLE: !Ref Inventory
+          CORS_ALLOWED_ORIGINS: !Sub '["${WebOrigin}"]'
+          AI_MODE: mock
+          WEATHER_MODE: simulated
+          ENABLE_DEMO: 'true'
+          SOLVER_TIMEOUT_SECONDS: '2'
+          LOG_LEVEL: INFO
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: warmgrid-public
+      ProtocolType: HTTP
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Backend.Arn
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 29000
+  Route:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: '$default'
+      Target: !Sub 'integrations/${Integration}'
+  Invoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Backend
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*'
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [Route, Invoke]
+    Properties:
+      ApiId: !Ref Api
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 5
+        ThrottlingBurstLimit: 15
+Outputs:
+  ApiBase:
+    Value: !Sub '${Api.ApiEndpoint}/api/v1'

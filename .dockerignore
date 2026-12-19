@@ -1,0 +1,7 @@
+**
+!backend/
+!backend/requirements-lambda.txt
+!backend/app/
+!backend/app/**/*.py
+!backend/app/**/priority_rules.json
+backend/app/cli.py

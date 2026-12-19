@@ -40,7 +40,10 @@ def main() -> int:
         if args.command == "reset-simulation":
             print(json.dumps(reset_simulation(Settings())))
             return 0
-        table = connect(Settings())
+        settings = Settings()
+        if settings.warmgrid_env == "production":
+            raise RuntimeError("Local commands disabled in production")
+        table = connect(settings)
         if args.command == "init":
             initialize(table)
             print(json.dumps({"ready": table.name}))

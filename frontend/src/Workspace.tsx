@@ -167,7 +167,11 @@ function Shell() {
             >
               <PanelLeft />
             </button>
-            <button className="plain mobile" aria-label="Open navigation" onClick={() => open(true)}>
+            <button
+              className="plain mobile"
+              aria-label="Open navigation"
+              onClick={() => open(true)}
+            >
               <Menu />
             </button>
             <strong>{title}</strong>
@@ -187,7 +191,9 @@ function Shell() {
             <span className="sky" title={w?.source || w?.reason || 'Weather unavailable'}>
               <CloudSun />
               {w?.conditions
-                ? Math.round(w.conditions.temperature_c) + '°C' + (w.mode === 'simulated' ? ' demo' : '')
+                ? Math.round(w.conditions.temperature_c) +
+                  '°C' +
+                  (w.mode === 'simulated' ? ' demo' : '')
                 : 'Weather unavailable'}
             </span>
             <span className="updated">
@@ -212,6 +218,12 @@ function Shell() {
             </span>
           </header>
           <main>
+            {provider.data?.database === 'public' && (
+              <div className="notice">
+                Read-only synthetic demo. Reporting, reservations and transaction demos require the
+                local workspace.
+              </div>
+            )}
             <Boundary key={path}>
               <Suspense fallback={<Loading />}>
                 {city.error && !independent && (
@@ -221,12 +233,23 @@ function Shell() {
                   city.isPending ? (
                     <Loading />
                   ) : null
+                ) : (path === '/demo' || path === '/report') && provider.isPending ? (
+                  <Loading />
+                ) : (path === '/demo' || path === '/report') && provider.error ? (
+                  <ErrorBox error={provider.error} retry={() => provider.refetch()} />
+                ) : path === '/report' && provider.data?.database === 'public' ? (
+                  <p>
+                    Try the fixed multilingual examples in <Link to="/demo">Demo Lab</Link>.
+                  </p>
                 ) : path === '/report' ? (
                   <Report mode={provider.data?.mode} />
                 ) : path === '/analytics' ? (
                   <Analytics />
                 ) : path === '/demo' ? (
-                  <Demo />
+                  <Demo
+                    readOnly={provider.data?.database === 'public'}
+                    enabled={provider.data?.enable_demo}
+                  />
                 ) : path === '/map' ? (
                   <LiveMap city={d!} />
                 ) : path === '/allocation' ? (
@@ -320,7 +343,8 @@ export function Services({
         : kinds.has('SIMULATED')
           ? 'Synthetic'
           : 'Imported',
-    Database: database === 'local' ? 'Local' : 'Unknown',
+    Database:
+      database === 'public' ? 'DynamoDB (read-only)' : database === 'local' ? 'Local' : 'Unknown',
   }
   return (
     <>

@@ -6,8 +6,6 @@ from time import perf_counter
 from typing import Literal
 from uuid import UUID
 
-from ortools.sat.python import cp_model
-
 from .config import Settings
 from .eligibility import Reason, check_pair, request_reason
 from .models import AssistanceRequest, Model, Priority, Shelter, Strategy, now
@@ -129,6 +127,8 @@ class Problem:
 
 def optimize(p: Problem, settings: Settings, baseline: Choices) -> tuple[Choices, str, bool]:
     """Maximize each component in order and freeze it only after an optimal solve."""
+    from ortools.sat.python import cp_model
+
     deadline = perf_counter() + settings.solver_timeout_seconds
     model = cp_model.CpModel()
     pairs = {}

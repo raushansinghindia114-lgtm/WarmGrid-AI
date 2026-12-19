@@ -1,6 +1,6 @@
 # WarmGrid AI architecture
 
-## Phase 6 local runtime
+## Phase 7 local runtime
 
 The React dashboard opens on the simulation. The shell, guide and recorded analytics remain usable during an API outage. FastAPI additionally exposes versioned simulation endpoints backed by DynamoDB Local. Only the separate report importer contacts DUSIB. No cloud resources are required.
 
@@ -53,11 +53,11 @@ Analytics bundles the measured rows from [results.json](benchmarks/results.json)
 | `WARMGRID_ENV` | `development` | Validated environment label, also accepts `test` and `production` |
 | `AWS_PROFILE` | `warmgrid` | Local SDK profile or an empty in-memory profile of that name |
 | `AWS_REGION` | `ap-southeast-2` | Project region selected for boto3 |
-| `DYNAMODB_ENDPOINT_URL` | `http://127.0.0.1:8001` | Only loopback HTTP endpoints are accepted |
+| `DYNAMODB_ENDPOINT_URL` | `http://127.0.0.1:8001` | Loopback in development. Test containers also accept `http://dynamodb:8000`. Omit in production. |
 | `DYNAMODB_TABLE` | `warmgrid-local` | Table shared by domain records, proposals and retry receipts |
 | `PROPOSAL_TTL_SECONDS` | `600` | Preview lifetime in seconds, from 1 to 3,600 |
 
-Loading FastAPI creates no tables or clients. The data routes use a request-scoped boto3 resource with bounded timeouts, no proxy, an explicit local endpoint and randomly generated local signing values. Configured AWS credentials are never used to sign emulator requests. The Docker image is pinned by digest. Its shared local database uses a named volume and a loopback-only port.
+Loading FastAPI creates no tables or clients. The local data routes use a request-scoped boto3 resource with bounded timeouts, no proxy, an explicit local endpoint and randomly generated local signing values. Configured AWS credentials are never used to sign emulator requests. The Compose database image is pinned by digest. Its shared local database uses a named volume and a loopback-only port.
 
 ## Local data model
 
@@ -180,7 +180,7 @@ The DynamoDB Local suite synchronizes competing writes for one remaining bed, du
 
 ### Data provenance and privacy
 
-Phase 6 contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
+The local workspace contains simulated workflow records and a separately imported historical snapshot. Keep **SIMULATED** labels visible in any future workflow UI. Keep source, collection time, and freshness attached to live observations. Never silently replace missing live information with simulated values.
 
 Collect the minimum necessary data. Exclude names, exact locations, free-text reports, access tokens, and contact details from general logs. Design redaction and review before sending any data to an AI provider.
 
@@ -188,11 +188,15 @@ Collect the minimum necessary data. Exclude names, exact locations, free-text re
 
 Keep simulation, demo and browser-test routes isolated. Add authenticated reviewer identity and authorization, validate routing and region restrictions, verify provider access separately, and agree retention, rate limits, observability and map tile capacity before serving real traffic. Pending replacement recommendations still require fresh human approval. See [conflict recovery](allocation-engine.md#conflict-aware-replanning).
 
-### Future AWS deployment
+### Public demonstration boundary (prepared only)
 
-The planned deployment places static assets on **AWS Amplify** and exposes the API through **API Gateway** and **Lambda**. Decide how the hosted frontend routes API calls before deployment because Vite's development proxy is local. Use scoped execution roles for workloads. Keep `warmgrid` as a configurable local profile only.
+Amplify Hosting serves static assets. The compiled HTTPS API URL points to an API Gateway HTTP API with payload version 2.0. Mangum adapts events to FastAPI in a Python 3.12 x86-64 Lambda image from private ECR. The solver and LangGraph load on demand. CloudWatch receives structured method, route template, status and elapsed time for handled requests. Body, query and exception messages stay out of application logs.
 
-Plan **CloudWatch** metrics for latency, errors, conditional-write conflicts, and retries, with redacted logs and defined retention. Review regional service availability, solver packaging, authorization, cost limits, and rollback procedures before provisioning. Recheck LangGraph and native dependencies on the target image and include the priority rules JSON. The previously tested Linux dependencies exceed the Lambda zip size limit. See the [container packaging check](allocation-engine.md#lambda-compatibility) and [Lambda Python 3.12 x86-64 and Amazon ECR plan](../infrastructure/README.md). Cloud deployment requires a separate request.
+Production startup validates Sydney, explicit HTTPS origins, a dedicated `warmgrid-public-*` synthetic table, no emulator endpoint or workstation profile in the process, and no live providers. Data access uses execution-role credentials. CloudFormation owns schema creation. No init, reset or seed runs at startup. The runtime role may query the demo table and its index, read items and write logs. An authorized operator must separately review and populate only synthetic rows.
+
+Public mode disables OpenAPI and permits GET requests plus one bounded POST for a fixed synthetic example. The example uses simulated weather and mock extraction and can produce an in-memory, non-reservable plan after simulated approval. All administrative changes, operational previews, reservations, reporting, replanning and benchmarks are blocked server-side. CORS only controls browser access. `ENABLE_DEMO=false` also removes the example. Transaction demos require per-run local tables and one process for pending exercises. Public users cannot trigger them. Core local proposals, retry receipts and reservation revisions remain shared DynamoDB state.
+
+See [deployment](deployment.md) for cloud limits and [testing](testing.md) for local evidence. Real dispatch, paid public inference and public writes require separate authorization and design.
 
 ### Bedrock extraction boundary
 

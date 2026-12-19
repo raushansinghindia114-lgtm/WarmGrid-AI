@@ -2,7 +2,9 @@
 
 WarmGrid AI is a hackathon prototype for coordinating cold-wave assistance and shelter resources. The goal is to connect citizens who notice someone in need, volunteers who can respond, and NGO administrators who manage available space.
 
-**Phase 6 is a local simulation.** The React dashboard coordinates synthetic Delhi reports, mapped resources and human-reviewed recommendations. FastAPI supports shelter inventory, request review, volunteers, shared allocation proposals and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
+**Phase 7 verifies the local simulation and prepares an undeployed, read-only AWS demo.** The React dashboard coordinates synthetic Delhi reports, mapped resources and human-reviewed recommendations. FastAPI supports shelter inventory, request review, volunteers, shared allocation proposals and transactional shelter reservations in DynamoDB Local. There is no authentication, live dispatch, or booking. Never enter personal information. No AWS account or paid services are required.
+
+See [local QA and measurements](docs/testing.md) and the [Phase 8 deployment runbook](docs/deployment.md). The public configuration permits synthetic reads and fixed examples only. Run the full transactional demo locally.
 
 ## Private live verification
 
@@ -30,7 +32,7 @@ Use the root ignored `.env` for local opt-in. Set `AWS_PROFILE=warmgrid`, `AWS_R
 │   ├── public/          Local logo and winter illustration
 │   ├── src/             Dashboard, maps, workflow, API client and tests
 │   └── vite.config.ts   React, Tailwind, API proxy and Vitest
-├── infrastructure/      Lambda and ECR deployment plan only
+├── infrastructure/      Undeployed public CloudFormation template
 ├── scripts/             Smoke check, DUSIB importer and benchmarks
 ├── data/                Data rules and ignored local reports
 ├── docs/architecture.md Current design and future boundaries
@@ -75,8 +77,11 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | `AWS_REGION` | `ap-southeast-2` | Project region used by boto3. Keep the demo on mock AI. Live checks use the direct Sydney Nova Micro model. |
 | `DYNAMODB_ENDPOINT_URL` | `http://127.0.0.1:8001` | HTTP loopback endpoint with an explicit port. |
 | `DYNAMODB_TABLE` | `warmgrid-local` | Local table name. Use another name for an isolated demo. |
+| `ENABLE_DEMO` | `true` | Allow the demo routes permitted by the environment. |
+| `CORS_ALLOWED_ORIGINS` | `[]` | JSON list of exact HTTPS origins. Development uses the same-origin proxy. |
+| `LOG_LEVEL` | `INFO` | Application logs also support WARNING and ERROR. |
 
-Process environment variables take precedence over the root `.env` file, followed by defaults. Restart FastAPI after changing settings. Invalid environment names and blank profile or region values fail validation. Setting `production` does not enable deployment or AWS calls.
+Process environment variables take precedence over the root `.env` file, followed by defaults. Restart FastAPI after changing settings. Invalid environment names and blank profile or region values fail validation. Use `development` locally. The separate `production` configuration uses the AWS SDK credential chain and can read the cloud demo table. Never use it for workstation tests.
 
 Keep credentials out of this repository. All frontend code and bundled configuration are public. The frontend needs no AWS settings. Vite forwards `/api/v1` and `/health` to the local API. Override `VITE_API_BASE_URL` in `frontend/.env.local` only for a trusted simulation API, including the `/api/v1` suffix. Restart Vite after changes. Never pass keys or raw credentials to Vite.
 
@@ -278,7 +283,7 @@ Set-Location ..
 
 Pytest uses Moto for isolated DynamoDB CRUD, indexing, pagination, concurrency and API checks. It also tests model validation, configuration, liveness and the offline DUSIB parser. Docker and network access are unnecessary for the default suite. With DynamoDB Local running, set `$env:WARMGRID_TEST_LOCAL = '1'` before Pytest to include concurrent approvals, cancellations, cleanup races and application restarts, then remove that environment variable. Vitest uses jsdom and mocked HTTP responses to test the role descriptions, navigation, and health indicator. The production build type-checks the app and writes static assets to `frontend/dist/`. Use `npm.cmd run test:watch` in `frontend/` for interactive frontend testing.
 
-With DynamoDB Local running and Chrome installed, run `npm.cmd run test:browser` from `frontend/` on Windows. The launcher provisions a unique temporary table and starts separate API and Vite servers on ports 8016 and 5186 with mock AI and simulated weather. It removes its own table in a finally block. Browser tests refuse to mutate the presentation API. Screenshots and diagnostics stay under ignored `data/phase6/`. On other platforms run the root virtual environment's Python with `-m scripts.browser_tests` from the repository root.
+With DynamoDB Local running and Chrome installed, run `npm.cmd run test:browser` from `frontend/` on Windows. The launcher provisions a unique temporary table and starts the isolated API and Vite preview of the production build on ports 8016 and 5186 with mock AI and simulated weather. It removes its own table in a finally block. Browser tests refuse to mutate the presentation API. Screenshots and diagnostics stay under ignored `data/phase7/`. On other platforms run the root virtual environment's Python with `-m scripts.browser_tests` from the repository root.
 
 ## Troubleshooting
 
@@ -292,7 +297,7 @@ With DynamoDB Local running and Chrome installed, run `npm.cmd run test:browser`
 
 ## Scope and next steps
 
-See [architecture](docs/architecture.md) for the schema and approval boundaries. The [deployment plan](infrastructure/README.md) describes Python 3.12 x86-64 Lambda containers and Amazon ECR. Read [AGENTS.md](AGENTS.md) before contributing. Authenticated review, real-world assistance and deployment remain outside Phase 6. The Simulation button reports the configured AI mode, weather source, shelter provenance, API connectivity and local database environment.
+See [architecture](docs/architecture.md) for the schema and approval boundaries. The [deployment plan](infrastructure/README.md) describes Python 3.12 x86-64 Lambda containers and Amazon ECR. Read [AGENTS.md](AGENTS.md) before contributing. Authenticated review, real-world assistance and deployment remain outside Phase 7. The Simulation button reports the configured AI mode, weather source, shelter provenance, API connectivity and local database environment.
 
 ### AWS Winter Hacks 2026 disclosure
 

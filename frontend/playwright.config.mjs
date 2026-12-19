@@ -12,14 +12,15 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
-      command: 'node node_modules/vite/bin/vite.js --port 5186 --mode e2e',
+      command:
+        'node node_modules/vite/bin/vite.js build --mode e2e --outDir dist-e2e && node node_modules/vite/bin/vite.js preview --outDir dist-e2e --port 5186 --mode e2e --host 127.0.0.1 --strictPort',
       url: 'http://127.0.0.1:5186',
       reuseExistingServer: false,
     },
   ],
   testDir: './e2e',
   testMatch: '**/*.pw.mjs',
-  outputDir: '../data/phase6/traces',
+  outputDir: '../data/phase7/traces',
   timeout: 180000,
   expect: { timeout: 15000 },
   workers: 1,

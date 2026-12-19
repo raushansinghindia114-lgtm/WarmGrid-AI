@@ -182,7 +182,14 @@ function Pins({
 }
 function Base() {
   const [fail, failed] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [slow, setSlow] = useState(false)
   const map = useMap()
+  useEffect(() => {
+    if (!loading) return
+    const timer = window.setTimeout(() => setSlow(true), 8000)
+    return () => window.clearTimeout(timer)
+  }, [loading])
   useEffect(() => {
     const obs = new ResizeObserver(() => map.invalidateSize())
     obs.observe(map.getContainer())
@@ -193,8 +200,21 @@ function Base() {
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
         url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-        eventHandlers={{ tileerror: () => failed(true), loading: () => failed(false) }}
+        eventHandlers={{
+          tileerror: () => failed(true),
+          loading: () => {
+            failed(false)
+            setLoading(true)
+          },
+          load: () => {
+            setLoading(false)
+            setSlow(false)
+          },
+        }}
       />
+      {!fail && loading && slow && (
+        <span role="status" className="tileError">Map tiles are loading slowly</span>
+      )}
       {fail && (
         <span className="tileError">Map tiles unavailable · zoom or reset the view to retry</span>
       )}

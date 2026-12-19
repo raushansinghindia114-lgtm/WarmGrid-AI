@@ -53,7 +53,11 @@ function Diagram({ plan, title }: { plan?: Plan; title: string }) {
             </div>
           ))}
         </div>
-        <svg viewBox="0 0 180 200" preserveAspectRatio="none" aria-label="Proposed group connections">
+        <svg
+          viewBox="0 0 180 200"
+          preserveAspectRatio="none"
+          aria-label="Proposed group connections"
+        >
           {plan?.assignments.map((a) => {
             const y = a.people_count === 2 ? 45 : 155,
               end = ids.indexOf(a.shelter_id) === 0 ? 45 : 155
@@ -96,7 +100,9 @@ function Diagram({ plan, title }: { plan?: Plan; title: string }) {
           <Stats
             items={{
               Accommodated: (
-                <strong className="served">{plan.allocated_people + ' / ' + plan.total_people}</strong>
+                <strong className="served">
+                  {plan.allocated_people + ' / ' + plan.total_people}
+                </strong>
               ),
               Unplaced: plan.unallocated_people,
             }}
@@ -151,7 +157,11 @@ function Compare() {
       </div>
       <ErrorBox error={op.error} />
       <div className="duo">
-        <Diagram key={results.greedy?.execution_time_ms + 'g'} title="Greedy" plan={results.greedy} />
+        <Diagram
+          key={results.greedy?.execution_time_ms + 'g'}
+          title="Greedy"
+          plan={results.greedy}
+        />
         <Diagram
           key={results.optimized?.execution_time_ms + 'o'}
           title="Optimized"
@@ -245,13 +255,14 @@ function Languages() {
               </label>
             )}
             <p>
-              Simulate citizen confirmation and coordinator approval at 28.6, 77.2 in Delhi. No records
-              are saved.
+              Simulate citizen confirmation and coordinator approval at 28.6, 77.2 in Delhi. No
+              records are saved.
             </p>
             <button
               className="primary"
               disabled={
-                op.pending || (i === 2 && (!Number.isInteger(+count) || +count < 1 || +count > 10000))
+                op.pending ||
+                (i === 2 && (!Number.isInteger(+count) || +count < 1 || +count > 10000))
               }
               onClick={() => run(true)}
             >
@@ -319,7 +330,11 @@ function Transaction({ stale }: { stale: boolean }) {
             })
           }
         >
-          {op.pending ? 'Running transactions…' : stale ? 'Run stale proposal' : 'Race for last bed'}
+          {op.pending
+            ? 'Running transactions…'
+            : stale
+              ? 'Run stale proposal'
+              : 'Race for last bed'}
         </button>
         <button disabled={op.pending} onClick={() => respond('reset')}>
           Reset Simulation
@@ -333,8 +348,8 @@ function Transaction({ stale }: { stale: boolean }) {
               <li>
                 Initial preview
                 <b>
-                  {site(data.attempts[0].shelter_id)?.name} · {data.original.assignments[0].people_count}{' '}
-                  bed
+                  {site(data.attempts[0].shelter_id)?.name} ·{' '}
+                  {data.original.assignments[0].people_count} bed
                 </b>
               </li>
               <li>
@@ -401,12 +416,16 @@ function Transaction({ stale }: { stale: boolean }) {
             !!data.revised?.assignments.length &&
             (data.confirmed ? (
               <div className="notice">
-                <b>Replacement confirmed</b> · {site(data.revised.assignments[0].shelter_id)?.name} ·
-                Isolated simulation
+                <b>Replacement confirmed</b> · {site(data.revised.assignments[0].shelter_id)?.name}{' '}
+                · Isolated simulation
               </div>
             ) : (
               <div className="actions">
-                <button className="primary" disabled={op.pending} onClick={() => respond('approve')}>
+                <button
+                  className="primary"
+                  disabled={op.pending}
+                  onClick={() => respond('approve')}
+                >
                   Approve alternative
                 </button>
                 <small>
@@ -423,8 +442,20 @@ function Transaction({ stale }: { stale: boolean }) {
     </section>
   )
 }
-export default function Demo() {
+export default function Demo({ readOnly, enabled }: { readOnly?: boolean; enabled?: boolean }) {
   const [tab, set] = useState(0)
+  if (enabled === false) return <p>Demo Lab is disabled on this server.</p>
+  if (readOnly)
+    return (
+      <div className="stack">
+        <h1>Demo Lab</h1>
+        <p>
+          Fixed synthetic reports only. Run optimization comparisons and isolated transactions
+          locally.
+        </p>
+        <Languages />
+      </div>
+    )
   return (
     <div className="stack">
       <div className="heading">

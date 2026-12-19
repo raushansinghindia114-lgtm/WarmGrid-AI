@@ -1,4 +1,4 @@
-"""Local-only connection and idempotent schema management."""
+"""Explicit cloud or emulator connection and idempotent schema management."""
 
 import secrets
 
@@ -10,6 +10,22 @@ from .config import Settings
 
 
 def connect(settings: Settings):
+    settings.validate_runtime()
+    if settings.warmgrid_env == "production":
+        return (
+            boto3.Session(region_name=settings.aws_region)
+            .resource(
+                "dynamodb",
+                config=Config(
+                    connect_timeout=2,
+                    read_timeout=4,
+                    retries={"mode": "standard", "total_max_attempts": 2},
+                    ignore_configured_endpoint_urls=True,
+                ),
+            )
+            .Table(settings.dynamodb_table)
+        )
+
     # DynamoDB Local still checks signature format. Never send real credentials
     # to an emulator or require an AWS login to use the shared local database.
     session = Session(profile=settings.aws_profile)
@@ -42,12 +58,15 @@ def key_schema(partition: str) -> list[dict]:
 
 
 def initialize(table) -> None:
+    if table.name.startswith("warmgrid-public-"):
+        raise RuntimeError("Use infrastructure provisioning for public tables")
     client = table.meta.client
     try:
         client.create_table(
             TableName=table.name,
             AttributeDefinitions=[
-                {"AttributeName": name, "AttributeType": "S"} for name in ("kind", "id", "bucket")
+                {"AttributeName": name, "AttributeType": "S"}
+                for name in ("kind", "id", "bucket")
             ],
             KeySchema=key_schema("kind"),
             GlobalSecondaryIndexes=[
@@ -79,12 +98,19 @@ def initialize(table) -> None:
 def ensure_proposal_ttl(table) -> None:
     """Enable TTL on fresh and existing tables without changing another TTL policy."""
     client = table.meta.client
-    description = client.describe_time_to_live(TableName=table.name)["TimeToLiveDescription"]
+    description = client.describe_time_to_live(TableName=table.name)[
+        "TimeToLiveDescription"
+    ]
     status = description["TimeToLiveStatus"]
     if status == "DISABLED":
         client.update_time_to_live(
             TableName=table.name,
             TimeToLiveSpecification={"AttributeName": "expires_at", "Enabled": True},
         )
-    elif status not in {"ENABLED", "ENABLING"} or description.get("AttributeName") != "expires_at":
-        raise RuntimeError("Incompatible DynamoDB TTL configuration. Expected expires_at.")
+    elif (
+        status not in {"ENABLED", "ENABLING"}
+        or description.get("AttributeName") != "expires_at"
+    ):
+        raise RuntimeError(
+            "Incompatible DynamoDB TTL configuration. Expected expires_at."
+        )
