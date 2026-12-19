@@ -127,6 +127,7 @@ def prepare_human_review(state: State, runtime: Runtime[Context]):
         "model_id": call.model_id,
         "validation_detail": call.diagnostic,
         "stop_reason": call.stop_reason,
+        "inference_attempts": call.attempts if call.provider == "bedrock" else 0,
         "inference_latency_ms": call.latency_ms,
         "input_tokens": call.input_tokens,
         "output_tokens": call.output_tokens,

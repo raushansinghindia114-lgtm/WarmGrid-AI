@@ -10,15 +10,17 @@ from hashlib import sha256
 from math import ceil
 from pathlib import Path
 from statistics import mean
-from time import sleep
+from time import monotonic, sleep
 from typing import get_args
 
 from backend.app.config import Settings
 from backend.app.models import now
 from backend.app.reporting.bedrock import (
+    ATTEMPT_SECONDS,
     INFERENCE_CONFIG,
     SYSTEM,
     Inference,
+    correction_for,
     invoke,
     tool_config,
     validate_output,
@@ -81,6 +83,7 @@ def evaluate(rows: list[dict], calls: list[Inference]) -> dict:
                 "language": gold.original_language,
                 "valid": pred is not None,
                 "diagnostic": diagnostic,
+                "validation_field": call.validation_field,
                 "span_keys": call.span_keys,
                 "tp": len(expected & predicted),
                 "fp": len(predicted - expected),
@@ -178,6 +181,9 @@ def scored(row, history, *, unknown=False):
     detail["unknown_attempts"] = int(unknown)
     retries = history if unknown else history[:-1]
     detail["retry_errors"] = ",".join(c.error for c in retries)
+    detail["retry_diagnostics"] = ";".join(
+        f"{c.validation_field or 'output'}:{c.diagnostic or c.error}" for c in retries
+    )
     for field in ("input_tokens", "output_tokens", "latency_ms"):
         reported = [getattr(c, field) for c in history if getattr(c, field) is not None]
         detail[field] = sum(reported) if reported else None
@@ -188,21 +194,32 @@ def scored(row, history, *, unknown=False):
     return detail
 
 
-def run_report(row, settings, delay, retries, checkpoint):
+def run_report(row, settings, delay, retries, checkpoint, correct=False):
     history = []
+    feedback = ""
+    deadline = monotonic() + 120
 
     def before_call():
         checkpoint(scored(row, history, unknown=True))
 
     for index in range(retries + 1):
         if index:
-            sleep(delay * 2 ** (index - 1))
-        call = invoke(row["text"], settings, before_call=before_call)
+            wait = delay * 2 ** (index - 1)
+            if monotonic() + wait + ATTEMPT_SECONDS > deadline:
+                break
+            sleep(wait)
+            if monotonic() + ATTEMPT_SECONDS > deadline:
+                break
+        call = invoke(row["text"], settings, before_call=before_call, correction=feedback)
         history.append(call)
         detail = scored(row, history)
-        if call.error not in TRANSIENT or index == retries:
-            return detail
+        if feedback or index == retries:
+            break
+        feedback = correction_for(call) if correct else ""
+        if not feedback and call.error not in TRANSIENT:
+            break
         checkpoint(detail)
+    return detail
 
 
 @contextmanager
@@ -256,7 +273,13 @@ def main():
         "--retries",
         type=int,
         choices=range(3),
-        help="Extra transient attempts per report",
+        help="Total extra attempts per report, including corrections",
+    )
+    parser.add_argument(
+        "--correct",
+        action="store_true",
+        default=None,
+        help="Allow one output correction within the retry budget",
     )
     parser.add_argument("--resume", type=Path, help="JSON checkpoint or printed path prefix")
     args = parser.parse_args()
@@ -287,6 +310,9 @@ def run(args, parser, folder):
     if type(retries) is not int or retries not in range(3) or not 0 <= interval <= 3600:
         parser.error("Invalid checkpoint retry or delay settings")
     delay = max(interval, 60 / settings.bedrock_calls_per_minute)
+    correct = args.correct if args.correct is not None else previous.get("correction", False)
+    if type(correct) is not bool or (correct and retries == 0):
+        parser.error("Correction requires a nonzero retry budget")
     metadata = {
         "provider": "bedrock",
         "model_id": settings.bedrock_model_id,
@@ -300,6 +326,8 @@ def run(args, parser, folder):
         "delay_seconds": delay,
         "calls_per_minute": settings.bedrock_calls_per_minute,
         "retries": retries,
+        "correction": correct,
+        "pipeline": "7.2",
         "max_invocations": limit * (1 + retries),
     }
     details = previous.get("reports", [])
@@ -329,7 +357,7 @@ def run(args, parser, folder):
         for row in rows[len(details) :]:
             if details:
                 sleep(delay)
-            item = run_report(row, settings, delay, retries, checkpoint)
+            item = run_report(row, settings, delay, retries, checkpoint, correct)
             details.append(item)
             pending = None
             stop = item["error"] in SYSTEMIC
@@ -338,7 +366,7 @@ def run(args, parser, folder):
             outcome = item["error"] or "valid"
             print(
                 f"[{len(details)}/{limit}] report {row['id']} {outcome} "
-                f"{item['diagnostic'] or ''} attempts={item['attempts']}",
+                f"{item['validation_field'] or ''} {item['diagnostic'] or ''} attempts={item['attempts']}",
                 flush=True,
             )
             if stop:

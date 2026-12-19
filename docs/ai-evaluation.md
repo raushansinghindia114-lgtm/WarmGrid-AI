@@ -2,7 +2,24 @@
 
 [The corpus](../data/synthetic_reports.jsonl) contains 30 synthetic reports with fixed annotations. There are ten each in English, Devanagari Hindi and Roman-script Hinglish. Cases include missing counts and locations, inconsistent totals, family groups, elderly people, accessibility needs, unrelated input and attempted instruction injection. Each row records expected facts and a separate list of mandatory missing fields. Omitted facts mean unknown. None of the texts provides confirmed coordinates. Adult and elderly counts are disjoint. The family example treats two parents as an inference requiring review.
 
-**No live Bedrock scores or usage measurements are included.** The automated suite uses mocked model responses and known metric examples. Passing tests establish workflow behavior only. Built-in demo fixtures overlap the evaluation set and must never be counted as model predictions.
+**The Phase 7.1 live baseline validated 11 of 30 reports. Phase 7.2 has no new live score.** The automated suite uses mocked model responses and known metric examples. Passing tests establish workflow behavior only. Built-in demo fixtures overlap the evaluation set and must never be counted as model predictions.
+
+## Baseline review and comparison protocol
+
+The original Sydney Nova Micro checkpoint `20261219T071629856091Z` stays private and unchanged. All 30 reports returned tool responses in one attempt each. No recorded stop reason indicated truncation and no throttle retry occurred. The original validator recorded these failures.
+
+| Reports | Recorded reason | What the old validator established |
+| --- | --- | --- |
+| 1, 3, 4, 6, 8, 10, 12, 15, 17, 19, 20, 23, 27, 28 | unsupported evidence | At least one proposed quote failed literal containment. The failing field and original characters were not retained. |
+| 22, 30 | ambiguous group | Group evidence did not cover the recognized source quantities. The source itself had a count. |
+| 16, 26 | string_too_short | The populated keys and tool contract point to an empty optional needs value. The raw value is unavailable. |
+| 25 | literal_error | Language is the tool's only literal enum. The actual value is unknown. |
+
+Whitespace, punctuation, Unicode differences, translation, paraphrase and invention cannot be distinguished retrospectively. Three accepted reports each had an unsupported claim. Report 5 had conflicting totals and an incorrect count. The old parser recognized the first quantity before a person noun and missed the correction. Report 7 was unrelated and report 18 contained an embedded instruction. Both had incorrect missing-field detection despite a correct unknown count, consistent with an unsupported location. The benchmark exercises adversarial text directly, bypassing the interactive input screen.
+
+Keep the model, Region, annotations, report order, temperature, output cap and scoring formulas fixed. Compare complete runs only. Use a fresh checkpoint for each run. Record whether correction was enabled and compare attempts, token usage and latency alongside accuracy. To isolate first-pass performance, omit `--correct`. Rejected unsafe or ambiguous examples still earn no correctness credit.
+
+Offline tests replay earlier sanitized tool fixtures and use [independent synthetic examples](../backend/tests/fixtures/independent_spans.jsonl) with supplied spans to exercise the parser. These examples are separate from the benchmark. They cannot measure how Nova would generate spans on unseen reports. No independent live generalization study has been run.
 
 ## Access and paid verification
 
@@ -22,29 +39,33 @@ This check needs `bedrock:GetFoundationModelAvailability`. Check [model compatib
 
 Select `--report 1`, `11` or `21` for English, Hindi or Hinglish. Default verification makes one request. Only add `--retry` with authorization for a second attempt. It allows one correction for malformed or truncated output or a two-second backoff on throttling. Usage aggregates returned token counts. Verification emits sanitized diagnostics and synthetic validated facts without evidence. Failed model calls may lack usage metadata.
 
-Only after reviewing that result, evaluate three examples (one per language). Set the limit to 30 for a separately approved full evaluation. Allowed limits are 1–30. The default is three.
+Only after reviewing that result, evaluate three examples (one per language). Set the limit to 30 for a separately approved full evaluation. Allowed limits are 1–30. The default is three. Use the same PowerShell session for these settings.
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.evaluate_ai --live --limit 3 --delay 30 --retries 1
+$env:AWS_PROFILE = "warmgrid"
+$env:AWS_REGION = "ap-southeast-2"
+$env:AWS_DEFAULT_REGION = "ap-southeast-2"
+$env:BEDROCK_MODEL_ID = "amazon.nova-micro-v1:0"
+.\.venv\Scripts\python.exe -m scripts.evaluate_ai --live --limit 3 --delay 30 --retries 1 --correct
 ```
 
 The smoke test above can make up to six calls. The following separate run starts from the first report again and can make up to 60 calls. Do not run both without authorizing their combined cost.
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.evaluate_ai --live --limit 30 --delay 30 --retries 1
+.\.venv\Scripts\python.exe -m scripts.evaluate_ai --live --limit 30 --delay 30 --retries 1 --correct
 ```
 
-The evaluator sends only the fixed synthetic text and extraction instructions. It intentionally includes adversarial examples for model assessment. The interactive prefilter has its own offline tests. There are no executable tools, weather calls or database writes. The same schema and evidence validator run on each response. Individual response and validation errors are scored as failures and the next report runs. The process exits nonzero if any report fails, even when status is `complete`. Authentication, authorization, configuration and other systemic errors stop the run. Throttling, timeouts and service unavailability allow up to two extra attempts per report with exponential backoff before stopping. No automatic correction of invalid extractions occurs in the benchmark.
+The evaluator sends only the fixed synthetic text and extraction instructions. It intentionally includes adversarial examples for model assessment. The interactive prefilter has its own offline tests. There are no executable tools, weather calls or database writes. The same schema and evidence validator run on each response. Individual response and validation errors are scored as failures and the next report runs. The process exits nonzero if any report fails, even when status is `complete`. Authentication, authorization, configuration and other systemic errors stop the run. Throttling, timeouts and service unavailability allow up to two extra attempts per report with exponential backoff before stopping. Correction is off by default. With `--correct`, a recoverable validation error may use one remaining retry as a final correction. Only a field and static reason code are added to the prompt. Detected contradictions, unsafe inputs, unrelated reports and authorization failures do not trigger correction. The runner reserves 13 seconds for SDK connect and read timeouts before scheduling a retry within a 120-second report budget. These checks cannot interrupt a blocked credential lookup.
 
 `--delay` is a minimum interval in seconds. The runner waits at least 60 divided by `BEDROCK_CALLS_PER_MINUTE` between calls. One retry waits 30 seconds with the example settings. The default of two retries waits 30 and 60 seconds. Set `--retries 0` for a single attempt per report. Allow for the extra paid calls when choosing a limit. A 30-report run with two retries can make up to 90 calls. Check quotas before authorizing a run.
 
-The runner prints progress and atomically replaces the JSON checkpoint after each report under ignored `data/evaluations/`. CSV is a derived file with one row per report. Both include error codes, validation diagnostics, tool field names, stop reasons, retry counts and metrics. Neither retains report text or model prose. To resume, pass the printed JSON path, for example:
+The runner prints progress and atomically replaces the JSON checkpoint after each report under ignored `data/evaluations/`. CSV is a derived file with one row per report. Both include error codes, validation fields, sanitized retry reasons, tool field names, stop reasons, retry counts and metrics. Neither retains report text or model prose. To resume, pass the printed JSON path, for example:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.evaluate_ai --live --resume .\data\evaluations\<timestamp>.json
 ```
 
-Version 3 records model ID, Region, inference parameters, prompt/tool and corpus fingerprints, request limit, effective delay, rate and retry budget. Resume restores the saved delay and retries. Incompatible settings and older checkpoint formats are refused. Leave older exports untouched. Only one evaluator can hold the local directory lock. Independent runs still incur separate charges.
+Phase 7.2 adds pipeline and correction settings to version 3, which records model ID, Region, inference parameters, prompt/tool and corpus fingerprints, request limit, effective delay, rate and retry budget. Resume restores the saved delay and retries. Incompatible settings and older checkpoint formats are refused. Leave older exports untouched. Only one evaluator can hold the local directory lock. Independent runs still incur separate charges.
 
 Before each SDK call the runner writes a provisional failure. It also checkpoints transient failures before sleeping. After interruption, resume skips all recorded rows including failures and uncertain dispatches. A crash between checkpoint and response persistence can therefore sacrifice one result. Check `unknown_attempts` and `outcome_unknown` before interpreting totals. The runner cannot establish billing for lost responses. When credentials expire, restore the local profile before resuming.
 

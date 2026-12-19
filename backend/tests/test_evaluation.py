@@ -308,3 +308,17 @@ def test_nearest_rank_includes_failed_latencies():
     assert result["summary"]["vulnerability_recall"] == 0
     assert result["summary"]["vulnerability_precision"] is None
     assert result["summary"]["missing_information_accuracy"] == 0
+
+
+def test_correction_shares_checkpoint_and_retry_budget(offline):
+    run, converse, pause = offline
+    bad = response({"language": "English", "landmark": "private invented landmark"})
+    converse.side_effect = [bad, bad]
+    _, path, result = run("--limit", "1", "--correct", "--retries", "2")
+    assert converse.call_count == result["summary"]["model_invocations"] == 2
+    assert result["summary"]["input_tokens"] == 16 and result["summary"]["output_tokens"] == 6
+    assert result["reports"][0]["retry_diagnostics"] == "landmark:unsupported evidence"
+    assert "private invented" not in path.read_text()
+    pause.assert_called_once_with(20)
+    run("--resume", str(path))
+    assert converse.call_count == 2
