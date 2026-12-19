@@ -264,7 +264,10 @@ export async function loadCity(): Promise<City> {
 export const useProvider = () =>
   useQuery({
     queryKey: ['provider'],
-    queryFn: () => api<{ mode: string; weather_mode: string; database: string }>('ai/status'),
+    queryFn: () =>
+      api<{ mode: string; weather_mode: string; database: string; inference_access: string }>(
+        'ai/status',
+      ),
   })
 export const Notify = createContext<(s: string) => void>(() => {})
 export function useOperation() {

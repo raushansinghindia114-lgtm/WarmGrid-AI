@@ -3,7 +3,7 @@ import { all, api, retryKey, queue, type Person, type Incident, type Site, type 
 import { filterRows, paginate } from './Directory'
 import { overviewData } from './Overview'
 import { markers } from './Map'
-import { validate } from './Report'
+import { providerLabel, validate } from './Report'
 import { comparison } from './Analytics'
 const point = { latitude: 28.6, longitude: 77.2 }
 const shelter: Site = {
@@ -155,4 +155,9 @@ it('calculates the recorded accessibility result and trade-off', () => {
   expect(result.gain).toBe(177)
   expect(result.optimized.capacity_violations).toBe(0)
   expect(result.optimized.execution_time_ms).toBeGreaterThan(result.greedy.execution_time_ms)
+})
+it('distinguishes verified live results, simulation and failed calls', () => {
+  expect(providerLabel('bedrock', false)).toBe('Live Amazon Bedrock')
+  expect(providerLabel('bedrock', true)).toBe('Manual fallback')
+  expect(providerLabel('mock', false)).toBe('Simulated extraction')
 })

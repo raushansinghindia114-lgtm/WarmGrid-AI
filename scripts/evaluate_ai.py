@@ -6,6 +6,7 @@ import json
 from math import ceil
 from pathlib import Path
 from statistics import mean
+from time import sleep
 
 from backend.app.config import Settings
 from backend.app.models import now
@@ -67,6 +68,9 @@ def evaluate(rows: list[dict], calls: list[Inference]) -> dict:
                 "id": row["id"],
                 "language": gold.original_language,
                 "valid": pred is not None,
+                "diagnostic": call.diagnostic,
+                "stop_reason": call.stop_reason,
+                "attempts": call.attempts,
                 "error": call.error or (None if pred else "invalid_extraction"),
                 "people_correct": bool(pred and pred.people_count == gold.people_count),
                 "children_correct": bool(pred and pred.children_count == gold.children_count),
@@ -117,6 +121,8 @@ def main():
     rows = dataset()[: args.limit]
     calls = []
     for row in rows:
+        if calls:
+            sleep(60 / settings.bedrock_calls_per_minute)
         call = invoke(row["text"], settings)
         calls.append(call)
         if call.error and call.error != "unexpected_output":
@@ -140,7 +146,7 @@ def main():
         writer.writerows(result["reports"])
     print(json.dumps(result["summary"]))
     print(prefix)
-    return int(any(c.error for c in calls))
+    return int(any(not item["valid"] for item in result["reports"]))
 
 
 if __name__ == "__main__":

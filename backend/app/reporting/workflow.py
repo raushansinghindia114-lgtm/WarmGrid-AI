@@ -125,6 +125,8 @@ def prepare_human_review(state: State, runtime: Runtime[Context]):
         **state.get("assessment", {}),
         "provider": call.provider,
         "model_id": call.model_id,
+        "validation_detail": call.diagnostic,
+        "stop_reason": call.stop_reason,
         "inference_latency_ms": call.latency_ms,
         "input_tokens": call.input_tokens,
         "output_tokens": call.output_tokens,

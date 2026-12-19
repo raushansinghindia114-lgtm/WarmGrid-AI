@@ -59,6 +59,7 @@ def test_scripts_require_explicit_opt_in(monkeypatch, command):
 def test_subset_files_and_usage(monkeypatch, tmp_path):
     rows = dataset()
     fake = Mock(return_value=Inference("bedrock", content="invalid", latency_ms=5, input_tokens=3))
+    monkeypatch.setattr(evaluate_ai, "sleep", Mock())
     monkeypatch.setattr(evaluate_ai, "DATA", tmp_path)
     monkeypatch.setattr(evaluate_ai, "dataset", lambda: rows)
     monkeypatch.setattr(evaluate_ai, "invoke", fake)

@@ -71,6 +71,8 @@ def analyze_report(
         counters[result["provider"]] += 1
         counters["fallbacks"] += int(result["fallback_used"])
         if result["provider"] == "bedrock":
+            if not result["fallback_used"]:
+                counters["validated_bedrock"] += 1
             for metric in ("input_tokens", "output_tokens", "inference_latency_ms"):
                 if result[metric] is not None:
                     counters[metric] += result[metric]
@@ -120,7 +122,7 @@ def status(request: Request):
         "region": settings.aws_region,
         "weather_mode": settings.weather_mode,
         "simulation_mode": True,
-        "inference_access": "unverified",
+        "inference_access": "verified" if counters["validated_bedrock"] else "unverified",
         "database": "local",
         "browser_test": settings.warmgrid_env == "test"
         and settings.dynamodb_table.startswith("warmgrid-e2e-"),

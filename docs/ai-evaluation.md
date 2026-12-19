@@ -6,20 +6,21 @@
 
 ## Access and paid verification
 
-From the repository root use the Python 3.12 environment in the [README](../README.md). The project uses `warmgrid` and `ap-southeast-2`. Keep `AI_MODE=mock` during the demo. The legacy US profile is unverified for this project. Only use the following commands after selecting a compatible model and, where applicable, a permitted inference profile. If the local session has expired, first renew it using the profile's sign-in method. These optional read-only checks query AWS without requesting generation.
+From the repository root use the Python 3.12 environment in the [README](../README.md). The project uses `warmgrid` and `ap-southeast-2`. Keep `AI_MODE=mock` during the demo. Use the regional model ID amazon.nova-micro-v1:0 for Nova Micro. Only use the following commands after selecting a compatible model and, where applicable, a permitted inference profile. If the local session has expired, first renew it using the profile's sign-in method. These optional read-only checks query AWS without requesting generation.
 
 ```powershell
-aws bedrock get-inference-profile --inference-profile-identifier $env:BEDROCK_MODEL_ID --profile warmgrid --region ap-southeast-2 --query "[inferenceProfileId,status]"
 aws bedrock get-foundation-model-availability --model-id amazon.nova-micro-v1:0 --profile warmgrid --region ap-southeast-2
 ```
 
-These checks need `bedrock:GetInferenceProfile` and `bedrock:GetFoundationModelAvailability` respectively. Check [model compatibility](https://docs.aws.amazon.com/nova/latest/userguide/what-is-nova.html). A listed or active profile cannot establish invocation permission. [Converse requires bedrock:InvokeModel](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html). Scope it to the selected inference profile and the underlying model resources in every destination Region required by the [profile policy](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html). Check organizational restrictions on those Regions. Use the Lambda execution role in a future deployment. No streaming, provisioning or administrative permissions are needed for the inference scripts.
+This check needs `bedrock:GetFoundationModelAvailability`. Check [model compatibility](https://docs.aws.amazon.com/nova/latest/userguide/what-is-nova.html). A listed or active profile cannot establish invocation permission. [Converse requires bedrock:InvokeModel](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html). Scope it to the selected inference profile and the underlying model resources in every destination Region required by the [profile policy](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html). Check organizational restrictions on those Regions. Use the Lambda execution role in a future deployment. No streaming, provisioning or administrative permissions are needed for the inference scripts.
 
-**Each command below explicitly authorizes potentially billable inference.** The scripts require `--live` independently of the HTTP mode and do not require the local HTTP secret. Start with one bounded logical Converse call against the shorter Hinglish report. Check provider errors, schema validity and expected sample fields before continuing. A sample mismatch can occur even on a successful invocation.
+**Each command below explicitly authorizes potentially billable inference.** The scripts require `--live` independently of the HTTP mode and do not require the local HTTP secret. Start with one bounded logical Converse call against the annotated Hinglish report 21. Check provider errors, schema validity and expected sample fields before continuing. A sample mismatch can occur even on a successful invocation.
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.verify_bedrock --live
 ```
+
+Select `--report 1`, `11` or `21` for English, Hindi or Hinglish. Default verification makes one request. Only add `--retry` with authorization for a second attempt. It allows one correction for malformed or truncated output or a two-second backoff on throttling. Usage aggregates returned token counts. Verification emits sanitized diagnostics and synthetic validated facts without evidence. Failed model calls may lack usage metadata.
 
 Only after reviewing that result, evaluate three examples (one per language). Set the limit to 30 for a separately approved full evaluation. Allowed limits are 1–30. The default is three.
 
@@ -27,7 +28,7 @@ Only after reviewing that result, evaluate three examples (one per language). Se
 .\.venv\Scripts\python.exe -m scripts.evaluate_ai --live --limit 3
 ```
 
-The evaluator sends only the fixed synthetic text and extraction instructions. It intentionally includes adversarial examples for model assessment. The interactive prefilter has its own offline tests. There are no tools, weather calls or database writes. The same schema and evidence validator run on each response. The runner stops on service errors and records the attempted subset. Inspect errors and attempted count before interpreting results.
+The evaluator sends only the fixed synthetic text and extraction instructions. It intentionally includes adversarial examples for model assessment. The interactive prefilter has its own offline tests. There are no executable tools, weather calls or database writes. The same schema and evidence validator run on each response. The runner stops on service errors and records the attempted subset. Inspect errors and attempted count before interpreting results.
 
 The runner writes timestamped, ignored files in `data/evaluations/`. JSON contains model, Region, time, requested and attempted totals, summary and per-report scores. CSV contains one row per attempt. Neither retains model prose. Record the Git revision with any published measurements. Temperature zero and fixed input order improve reproducibility but outputs can change across invocations.
 

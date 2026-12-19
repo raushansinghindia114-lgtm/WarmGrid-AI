@@ -153,6 +153,12 @@ export function Forecast({ weather: w }: { weather: Weather }) {
     </div>
   )
 }
+export function providerLabel(provider: string, fallback: boolean) {
+  if (fallback) return 'Manual fallback'
+  if (provider === 'bedrock') return 'Live Amazon Bedrock'
+  return provider === 'mock' ? 'Simulated extraction' : 'Structured human input'
+}
+
 export default function Report({ mode }: { mode?: string }) {
   const [text, type] = useState(''),
     [result, show] = useState<Analysis>(),
@@ -241,7 +247,7 @@ export default function Report({ mode }: { mode?: string }) {
           {mode === 'mock'
             ? 'Simulated AI'
             : mode === 'live'
-              ? 'Bedrock unverified · manual entry'
+              ? 'Amazon Bedrock configured · private API only'
               : 'Manual mode'}
         </span>
       </div>

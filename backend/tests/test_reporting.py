@@ -61,7 +61,7 @@ def test_converse_schema_languages(monkeypatch, isolated, scenario):
     args = client.converse.call_args.kwargs
     assert args["modelId"] == isolated.bedrock_model_id
     assert args["inferenceConfig"] == {"temperature": 0.0, "maxTokens": 768}
-    assert "toolConfig" not in args
+    assert args["toolConfig"]["toolChoice"] == {"tool": {"name": "record_facts"}}
     assert client.converse.call_count == 1
 
 
@@ -266,4 +266,4 @@ def test_runtime_uses_role_or_profile(monkeypatch):
     session.assert_called_with(region_name="us-east-1")
     args = session.return_value.client.call_args
     assert args.args == ("bedrock-runtime",)
-    assert args.kwargs["config"].retries["total_max_attempts"] == 2
+    assert args.kwargs["config"].retries["total_max_attempts"] == 1

@@ -5,7 +5,8 @@ import json
 
 from backend.app.config import Settings
 from backend.app.reporting.bedrock import invoke, validate_output
-from backend.app.reporting.examples import SAMPLE
+from backend.app.reporting.contracts import Facts
+from scripts.evaluate_ai import dataset, evaluate
 
 
 def main():
@@ -13,27 +14,21 @@ def main():
     parser.add_argument(
         "--live", action="store_true", required=True, help="Authorize paid Bedrock verification"
     )
-    parser.parse_args()
-    call = invoke(SAMPLE, Settings())
-    content = call.content
-    call.content = None
-    print(json.dumps(vars(call)))
-    if call.error:
-        return 1
-    try:
-        extraction = validate_output(content, SAMPLE)
-    except (ValueError, TypeError):
-        print("Converse responded but extraction validation failed.")
-        return 1
-    ok = (
-        extraction.people_count == 4
-        and extraction.children_count == 2
-        and extraction.adults_count == 2
-        and "blankets" in (extraction.required_facilities or [])
-        and bool(extraction.location_text)
+    parser.add_argument(
+        "--retry", action="store_true", help="Allow one extra correction or throttle retry"
     )
-    print(json.dumps({"schema_valid": True, "sample_matches": ok}))
-    return 0 if ok else 1
+    parser.add_argument("--report", type=int, choices=[1, 11, 21], default=21)
+    args = parser.parse_args()
+    row = next(item for item in dataset() if item["id"] == args.report)
+    call = invoke(row["text"], Settings(), retry=args.retry)
+    result = evaluate([row], [call])["reports"][0]
+    stats = {k: v for k, v in vars(call).items() if k != "content"}
+    print(json.dumps({**stats, **result}))
+    if not result["valid"]:
+        return 1
+    extraction = validate_output(call.content, row["text"])
+    print(extraction.model_dump_json(exclude={"evidence"}))
+    return int(result["fields_correct"] != len(Facts.model_fields) or not result["missing_correct"])
 
 
 if __name__ == "__main__":

@@ -172,6 +172,7 @@ function Shell() {
             </button>
             <strong>{title}</strong>
             <Services
+              verified={provider.data?.inference_access === 'verified'}
               mode={provider.error ? undefined : provider.data?.mode}
               database={provider.data?.database}
               weather={w}
@@ -277,12 +278,14 @@ export default function Workspace() {
   )
 }
 export function Services({
+  verified,
   mode,
   database,
   weather: w,
   sources,
   online,
 }: {
+  verified?: boolean
   mode?: string
   database?: string
   weather?: Weather
@@ -299,7 +302,9 @@ export function Services({
         : mode === 'manual'
           ? 'Manual'
           : mode === 'live'
-            ? 'Bedrock configured · unverified'
+            ? verified
+              ? 'Live Amazon Bedrock · verified this session'
+              : 'Bedrock configured · unverified'
             : 'Unknown',
     Weather: !w?.available
       ? 'Unavailable'
