@@ -198,9 +198,11 @@ Amplify Hosting serves static assets. The compiled HTTPS API URL points to an AP
 
 Production startup validates Sydney, explicit HTTPS origins, a dedicated `warmgrid-public-*` synthetic table, no emulator endpoint or workstation profile in the process, and no live providers. Data access uses execution-role credentials. CloudFormation owns schema creation. No init, reset or seed runs at startup. The runtime role may query the demo table and its index, read items and write logs. An authorized operator must separately review and populate only synthetic rows.
 
-Public mode disables OpenAPI and permits GET requests plus one bounded POST for a fixed synthetic example. The example uses simulated weather and mock extraction and can produce an in-memory, non-reservable plan after simulated approval. All administrative changes, operational previews, reservations, reporting, replanning and benchmarks are blocked server-side. CORS only controls browser access. `ENABLE_DEMO=false` also removes the example. Transaction demos require per-run local tables and one process for pending exercises. Public users cannot trigger them. Core local proposals, retry receipts and reservation revisions remain shared DynamoDB state.
+Public mode disables OpenAPI. Without a session the shared inventory remains read-only, with a fixed isolated reporting example. With demos enabled and a valid visitor header, the API permits simulated reporting, review, inventory edits, planning, confirmation, replanning and release. Benchmark execution and the separate race exercises stay local.
 
-See [deployment](deployment.md) for cloud limits and [testing](testing.md) for local evidence. Real dispatch, paid public inference and public writes require separate authorization and design.
+Each browser generates a random bearer identifier with a start time and retains it in local storage. The server rejects expired sessions after two hours independently of DynamoDB TTL. Treat this identifier as private. It does not establish a real identity. A deterministic synthetic baseline is generated at the session start time. Changes, proposals, receipts and audits go to hashed `Sim#` partitions without shared index entries. The first change requires an absent key and subsequent changes require matching revisions. The same DynamoDB transaction commits approval and inventory changes. Reset discards browser access, and old data expires asynchronously. CORS is not authentication. Never enter real information.
+
+See [deployment](deployment.md) for cloud limits and [testing](testing.md) for local evidence. Real dispatch, paid public inference and shared inventory writes require separate authorization and design.
 
 ### Bedrock extraction boundary
 

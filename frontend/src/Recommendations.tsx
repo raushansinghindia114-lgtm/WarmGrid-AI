@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { name, short, type City } from "./data";
+import { name, openBeds, short, type City } from "./data";
 import { CityMap } from "./Map";
 import { Badge, Empty, Stats } from "./ui";
 
@@ -84,7 +84,7 @@ export default function Recommendations({ city }: { city: City }) {
                             "—"
                           )}
                         </td>
-                        <td>{site?.available_capacity ?? "—"}</td>
+                        <td>{site ? openBeds(site) : "—"}</td>
                         <td>{a.distance_km.toFixed(1)} km</td>
                         <td>
                           <button

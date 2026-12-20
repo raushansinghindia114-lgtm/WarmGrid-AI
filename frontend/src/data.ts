@@ -184,6 +184,25 @@ export function queue(rows: Incident[]) {
     )
 }
 export const base = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
+const visitorKey = 'warmgrid.simulation.v1'
+function visitorSession() {
+  if (import.meta.env.VITE_VISITOR_SESSIONS !== 'true') return
+  const now = Math.floor(Date.now() / 1000)
+  const saved = localStorage.getItem(visitorKey)
+  if (saved && /^\d{10}\.[a-f0-9]{32}$/.test(saved) && now - Number(saved.slice(0, 10)) < 7200)
+    return saved
+  const token = now + '.' + crypto.randomUUID().replaceAll('-', '')
+  localStorage.setItem(visitorKey, token)
+  return token
+}
+const visitor = visitorSession()
+export function resetSimulation() {
+  if (window.confirm('Start a new simulation? This browser will lose access to its current demo reservations.')) {
+    localStorage.removeItem(visitorKey)
+    window.location.assign('/')
+  }
+}
+export const interactive = (database?: string) => database === 'local' || database === 'sandbox'
 export class APIError extends Error {
   constructor(
     public status: number,
@@ -204,6 +223,8 @@ export async function api<T>(
     res = await fetch(base + '/' + path, {
       method,
       headers: {
+        ...(visitor && !['health', 'weather'].includes(path.split('?')[0])
+          ? { 'X-WarmGrid-Session': visitor } : {}),
         ...(body ? { 'Content-Type': 'application/json' } : {}),
         ...(key ? { 'Idempotency-Key': key } : {}),
       },

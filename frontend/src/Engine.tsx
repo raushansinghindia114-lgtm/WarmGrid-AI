@@ -292,9 +292,10 @@ export default function Engine({ city }: { city: City }) {
           <h1>Allocation engine</h1>
           <p>Keep families together · preview first · approve explicitly</p>
         </div>
-        <Link to="/demo" className="btn">
-          Open Demo Lab
-        </Link>
+        <div className="actions">
+          <Link to="/analytics" className="btn">Compare strategies</Link>
+          <Link to="/demo" className="btn">Open Demo Lab</Link>
+        </div>
       </div>
       <section className="panel pad stack">
         <div className="bar bare">

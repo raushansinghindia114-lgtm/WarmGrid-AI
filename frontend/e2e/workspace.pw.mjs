@@ -114,23 +114,128 @@ test('review a simulated family, reserve once and release the same beds', async 
   for (const path of ['confirm-report', 'preview', 'confirm', 'cancel'])
     expect(posts.filter((url) => url.endsWith('/' + path))).toHaveLength(1)
 })
-test('public status offers fixed examples and hides local transaction controls', async ({
-  page: p,
-}) => {
+async function publicMode(p) {
   await p.route('**/ai/status', async (route) => {
     const response = await route.fetch()
     await route.fulfill({ response, json: { ...(await response.json()), database: 'public' } })
   })
+}
+test('public comparisons go straight to Analytics and placements stay read-only', async ({ page: p }) => {
+  await publicMode(p)
+  const main = p.locator('main')
+  const link = (name) => main.getByRole('link', { name }).click()
+  async function compare() {
+    await link(/Compare strategies/)
+    await expect(p).toHaveURL(/\/analytics$/)
+    await expect(main.getByRole('heading', { name: 'Performance analytics' })).toBeVisible()
+    await expect(main.getByText('Measured comparison')).toBeVisible()
+    await expect(main.getByText('Proposed placements')).toHaveCount(0)
+    await expect(main.getByText('Saved Bedrock evaluation')).toBeVisible()
+  }
+  await p.goto('/')
+  await compare()
+  await p.goBack()
+  await link('Open Demo Lab')
+  await compare()
+  await p.goBack()
+  await link('Open Allocation Engine')
+  await expect(main.getByText('Proposed placements')).toBeVisible()
+  await expect(button(p, 'Generate preview')).toHaveCount(0)
+  await main.getByRole('button', { name: /Map request/ }).first().click()
+  await expect(main.locator('.leaflet-overlay-pane path')).toHaveCount(1)
+  await button(p, 'Show all on map').click()
+  await expect(main.locator('.leaflet-overlay-pane path')).toHaveCount(
+    await main.locator('tbody tr').count(),
+  )
+  await compare()
+  await p.setViewportSize({ width: 390, height: 844 })
+  for (const name of ['Overview', 'Live Map', 'AI Report', 'Assistance Requests', 'Shelters',
+    'Volunteers', 'Allocation Engine', 'Analytics', 'Demo Lab']) {
+    await button(p, 'Open navigation').click()
+    await p.locator('.mobileNav').getByRole('link', { name, exact: true }).click()
+    await expect(p.locator('.appHeader strong')).toHaveText(name)
+    await expect(main.locator('h1')).toBeVisible()
+    expect(await p.evaluate(() => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(390)
+  }
+  await compare()
+})
+test('dashboard cards carry the right filters through directory details', async ({ page: p }) => {
+  await publicMode(p)
+  await p.goto('/')
+  for (const [card, filter, value] of [
+    ['Active requests', 'Status', 'Active'],
+    ['Available beds', 'Status', 'OPEN'],
+    ['Available volunteers', 'Status', 'Available'],
+    ['Urgent requests', 'Priority', 'Urgent'],
+  ]) {
+    const tile = p.locator('.kpi').filter({ hasText: card })
+    const count = await tile.locator('strong').innerText()
+    await tile.click()
+    const select = p.getByRole('combobox', { name: filter, exact: true })
+    await expect(select).toHaveValue(value)
+    if (card !== 'Available beds')
+      await expect(p.getByText(count + ' matching records', { exact: false })).toBeVisible()
+    await p.locator('tbody button').first().click()
+    await expect(p.getByRole('dialog')).toBeVisible()
+    await expect(p.getByRole('button', { name: /Mark |Save inventory/ })).toHaveCount(0)
+    await p.keyboard.press('Escape')
+    await expect(p.getByRole('dialog')).toHaveCount(0)
+    await expect(select).toHaveValue(value)
+    await p.goBack()
+    await expect(p.locator('.kpi')).toHaveCount(4)
+  }
+})
+test('public status offers fixed examples and hides local transaction controls', async ({
+  page: p,
+}) => {
+  await publicMode(p)
   await p.goto('/report')
   await expect(p.getByText(/Read-only synthetic demo/)).toBeVisible()
   await expect(p.getByLabel('Incident report')).toHaveCount(0)
   await p.locator('main').getByRole('link', { name: 'Demo Lab' }).click()
-  await expect(button(p, 'Extract details')).toBeVisible()
+  await expect(p.getByText('1. Check a report')).toBeVisible()
   await expect(button(p, 'Run Greedy')).toHaveCount(0)
   await expect(p.getByRole('button', { name: /Last bed|Stale proposal/ })).toHaveCount(0)
+  await p.getByRole('link', { name: 'Try sample report' }).click()
+  await expect(p).toHaveURL(/\/report$/)
+  await expect(button(p, 'Extract details')).toBeVisible()
   await button(p, 'Extract details').click()
   await button(p, 'Approve demo & preview').click()
-  await expect(p.getByText(/people recommended/)).toBeVisible()
+  const card = p.getByRole('region', { name: 'Allocation preview' })
+  await expect(card.getByText('Allocation preview ready')).toBeVisible()
+  await expect(card.getByText('4 / 4')).toBeVisible()
+  await expect(card.getByText('6 / 10')).toBeVisible()
+  await expect(card.getByText('Same simulated location')).toBeVisible()
+  await expect(card.getByText(/No beds have been reserved/)).toBeVisible()
+  await card.screenshot({ path: '../data/phase7/allocation-preview.png' })
+  await button(p, 'English').click()
+  await button(p, 'Extract details').click()
+  await p.getByLabel('Corrected count').fill('3')
+  await button(p, 'Approve demo & preview').click()
+  await expect(card.getByText('3 / 3')).toBeVisible()
+  await p.getByLabel('Corrected count').fill('4')
+  await expect(card).toHaveCount(0)
+  await button(p, 'Approve demo & preview').click()
+  await expect(card.getByText('4 / 4')).toBeVisible()
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.getByLabel('Corrected count').fill('11')
+  await button(p, 'Approve demo & preview').click()
+  await expect(card.getByText('No suitable placement')).toBeVisible()
+  await expect(card.getByText(/10 beds for 11 people/)).toBeVisible()
+  await expect(card.getByText('Recommended shelter')).toHaveCount(0)
+  await expect(card).toBeInViewport()
+  await card.getByRole('link', { name: 'Explore Allocation Engine' }).click()
+  await expect(p).toHaveURL(/\/allocation$/)
+  await expect(p.getByText('Proposed placements')).toBeVisible()
+})
+test('guide links and health work with the configured API base', async ({ page: p }) => {
+  await publicMode(p)
+  await p.goto('/guide')
+  await expect(p.getByText('API online', { exact: true })).toBeVisible()
+  await p.getByRole('link', { name: 'Explore roles' }).click()
+  await expect(p).toHaveURL(/\/guide#roles$/)
+  await p.getByRole('link', { name: 'Return to dashboard' }).click()
+  await expect(p.getByRole('heading', { name: 'Response overview' })).toBeVisible()
 })
 test('exercise all isolated demonstrations', async ({ page: p }) => {
   await p.goto('/demo')
@@ -151,7 +256,7 @@ test('exercise all isolated demonstrations', async ({ page: p }) => {
     await click('Extract details')
     if (language === 'English') await p.getByLabel('Corrected count').fill('3')
     await click('Approve demo & preview')
-    await expect(p.getByText(/people recommended/)).toBeVisible()
+    await expect(p.getByText('Allocation preview ready')).toBeVisible()
   }
   await click('03 · Last bed')
   await click('Race for last bed')
@@ -174,6 +279,10 @@ test('navigate, filter directories, open details and inspect proposed conflicts'
   await p.goto('/')
   const nav = (name) => p.locator('aside').getByRole('link', { name, exact: true }).click()
   await expect(p.getByText('Simulation', { exact: true })).toBeVisible()
+  await p.getByRole('link', { name: 'Run Optimization' }).click()
+  await expect(p).toHaveURL(/\/allocation$/)
+  await expect(button(p, 'Generate preview')).toBeVisible()
+  await p.goBack()
   const summary = await read(p, 'dashboard/summary')
   await expect(p.locator('.kpi strong').nth(1)).toHaveText(
     summary.available_capacity.toLocaleString('en-US'),

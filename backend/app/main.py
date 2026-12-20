@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from time import perf_counter
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -15,6 +16,7 @@ from .demo_transactions import router as demo_router
 from .errors import DomainError
 from .reporting.api import router as reporting_router
 from .routes import ErrorDetail, ErrorResponse, health, router
+from .sandbox import HEADER, session_token
 
 settings = Settings()
 settings.validate_runtime()
@@ -49,10 +51,26 @@ async def log_request(request, call_next):
     ):
         return error(403, "disabled", "Demonstrations disabled.")
     fixed_demo = request.method == "POST" and path == "/api/v1/demo/analyze-report"
+    request.state.simulation = None
+    if config.warmgrid_env == "production" and config.enable_demo:
+        try:
+            request.state.simulation = session_token(request)
+        except DomainError as exc:
+            return error(exc.status, exc.code, str(exc))
+    permitted = request.state.simulation and (
+        (request.method == "POST" and re.fullmatch(
+            r"/api/v1/(allocations/(preview|confirm|replan|[0-9a-f-]{36}/cancel)|ai/(analyze-report|confirm-report)|priority/assess)",
+            path,
+        ))
+        or (request.method == "PATCH" and re.fullmatch(
+            r"/api/v1/(requests/[0-9a-f-]{36}/status|shelters/[0-9a-f-]{36})", path
+        ))
+    )
     if (
         config.warmgrid_env == "production"
         and request.method != "GET"
         and not fixed_demo
+        and not permitted
     ):
         return error(
             403,
@@ -120,8 +138,9 @@ if settings.cors_allowed_origins:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_allowed_origins,
-        allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
+        allow_methods=["GET", "POST", "PATCH"],
+        allow_headers=["Content-Type", HEADER, "Idempotency-Key"],
+        max_age=7200,
     )
 
 

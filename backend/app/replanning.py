@@ -15,6 +15,7 @@ from .models import Model, now
 from .proposal_repository import proposal_item
 from .proposals import Preview, PreviewInput, build_preview
 from .repository import Store, transaction_condition
+from .sandbox import scoped_item
 
 
 class Previous(Model):
@@ -162,7 +163,7 @@ def replan(store: Store, body: ReplanInput, key: str, settings: Settings) -> Rep
                 {
                     "Put": {
                         "TableName": table.name,
-                        "Item": item,
+                        "Item": scoped_item(table, item),
                         **transaction_condition(Attr("id").not_exists()),
                     }
                 }

@@ -16,7 +16,8 @@ export default function ApiStatus() {
 
     async function checkHealth() {
       try {
-        const response = await fetch('/health', { signal: controller.signal })
+        const base = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? ''
+        const response = await fetch(base + '/health', { signal: controller.signal })
         const healthy = response.ok && (await response.json()).status === 'ok'
         if (mounted) setStatus(healthy ? 'online' : 'offline')
       } catch {

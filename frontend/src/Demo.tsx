@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { FlaskConical, RotateCcw, Users, House } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { ArrowRight, CircleCheck, FlaskConical, RotateCcw, Users, House } from 'lucide-react'
 import {
   duration,
   type Proposal,
@@ -181,26 +182,86 @@ function Compare() {
     </div>
   )
 }
+function AllocationPreview({ plan }: { plan: Plan }) {
+  const card = useRef<HTMLElement>(null)
+  useEffect(() => {
+    card.current?.scrollIntoView({ block: 'nearest' })
+  }, [])
+
+  // The isolated demo plans one group against one initially empty shelter.
+  const match = plan.assignments[0]
+  const fits = match && match.people_count === plan.total_people && !plan.capacity_violations
+  const remaining = match
+    ? plan.remaining_capacities[match.shelter_id]
+    : Object.values(plan.remaining_capacities)[0]
+  return (
+    <section className="panel pad stack allocationPreview" ref={card} aria-label="Allocation preview" aria-live="polite">
+      <div className="heading">
+        <h2>
+          {fits ? <CircleCheck /> : <House />}
+          {fits ? 'Allocation preview ready' : 'No suitable placement'}
+        </h2>
+        <span className="tag">Simulation</span>
+      </div>
+      {fits ? (
+        <>
+          <Stats
+            items={{
+              'Recommended shelter': 'Demo Shelter',
+              'People accommodated': match.people_count + ' / ' + plan.total_people,
+              'Beds left after placement':
+                remaining == null ? 'Unknown' : remaining + ' / ' + (remaining + match.people_count),
+              Distance: match.distance_km === 0
+                ? 'Same simulated location'
+                : match.distance_km.toFixed(2) + ' km in a straight line',
+            }}
+          />
+          <div className="notice">
+            <strong>Why this shelter?</strong>
+            <p>
+              {match.people_count === 1
+                ? 'It has an open bed and meets the required conditions.'
+                : 'It can keep the whole group together and meets the required conditions.'}
+            </p>
+          </div>
+        </>
+      ) : (
+        <p>
+          {!match && plan.total_people > remaining
+            ? `The demo shelter has only ${remaining} beds for ${plan.total_people} people. The group was not split.`
+            : plan.unallocated_requests[0]?.explanation || 'No placement could be verified.'}
+        </p>
+      )}
+      <small>Preview only. No beds have been reserved.</small>
+      <div className="actions">
+        <Link className="btn" to="/allocation">Explore Allocation Engine <ArrowRight /></Link>
+      </div>
+    </section>
+  )
+}
 function Languages() {
   const [i, choose] = useState(0),
-    [result, set] = useState<Analysis>(),
+    [analysis, setAnalysis] = useState<Analysis>(),
+    [preview, setPreview] = useState<Analysis>(),
     [count, change] = useState(''),
     op = useOperation()
+  const result = preview ?? analysis
   function run(review = false) {
     op.run(async () => {
-      set(
-        await api<Analysis>('demo/analyze-report', {
-          scenario: 'ABC'[i],
-          ...(review
-            ? {
-                coordinates: { latitude: 28.6, longitude: 77.2, confirmed: true },
-                citizen_confirmed: true,
-                human_approved: true,
-                ...(i === 2 ? { people_count: Number(count) } : {}),
-              }
-            : {}),
-        }),
-      )
+      setPreview(undefined)
+      const response = await api<Analysis>('demo/analyze-report', {
+        scenario: 'ABC'[i],
+        ...(review
+          ? {
+              coordinates: { latitude: 28.6, longitude: 77.2, confirmed: true },
+              citizen_confirmed: true,
+              human_approved: true,
+              ...(i === 2 ? { people_count: Number(count) } : {}),
+            }
+          : {}),
+      })
+      if (review) setPreview(response)
+      else setAnalysis(response)
     })
   }
   return (
@@ -215,8 +276,10 @@ function Languages() {
               className={i === j ? 'primary' : ''}
               onClick={() => {
                 choose(j)
-                set(undefined)
+                setAnalysis(undefined)
+                setPreview(undefined)
                 change('')
+                op.clear()
               }}
             >
               {l}
@@ -232,7 +295,7 @@ function Languages() {
             <Stats
               items={{
                 Group: result.extraction.people_count ?? 'Unknown',
-                Location: result.extraction.location_text,
+                Location: result.extraction.location_text ?? 'Unknown',
                 Children: result.extraction.children_count ?? 'Unknown',
                 Priority: result.suggested_priority,
               }}
@@ -247,8 +310,11 @@ function Languages() {
                   type="number"
                   min="1"
                   max="10000"
+                  disabled={op.pending}
                   value={count}
                   onChange={(e) => {
+                    setPreview(undefined)
+                    op.clear()
                     change(e.target.value)
                   }}
                 />
@@ -273,16 +339,12 @@ function Languages() {
         <ErrorBox error={op.error} />
       </div>
       {result && (
-        <section className="panel pad stack">
-          <Workflow result={result} />
-          {result.allocation_preview && (
-            <div className="notice">
-              Demo shelter · {result.allocation_preview.allocated_people} people recommended.{' '}
-              {result.allocation_preview.assignments[0]?.explanation ||
-                result.allocation_preview.unallocated_requests[0]?.explanation}
-            </div>
-          )}
-        </section>
+        <div className="stack">
+          {result.allocation_preview && <AllocationPreview plan={result.allocation_preview} />}
+          <section className="panel pad stack">
+            <Workflow result={result} />
+          </section>
+        </div>
       )}
     </div>
   )
@@ -444,16 +506,53 @@ function Transaction({ stale }: { stale: boolean }) {
 }
 export default function Demo({ readOnly, enabled, report }: { readOnly?: boolean; enabled?: boolean; report?: boolean }) {
   const [tab, set] = useState(0)
-  if (enabled === false) return <p>Demo Lab is disabled on this server.</p>
+  if (enabled === false) return <p>Sample reports and Demo Lab are disabled on this server.</p>
+  if (readOnly && report)
+    return (
+      <div className="stack">
+        <div className="heading">
+          <div>
+            <h1>AI Report</h1>
+            <p>Try a fixed example with simulated AI. The preview does not change the directory.</p>
+          </div>
+          <Link className="btn" to="/demo">Demo Lab</Link>
+        </div>
+        <Languages />
+      </div>
+    )
   if (readOnly)
     return (
       <div className="stack">
-        <h1>{report ? 'AI Report' : 'Demo Lab'}</h1>
-        <p>
-          Fixed synthetic reports with simulated AI. Compare saved runs in Allocation Engine.
-          See the recorded local demo for reservation races and replanning.
-        </p>
-        <Languages />
+        <div className="heading">
+          <div>
+            <h1>Demo Lab</h1>
+            <p>Explore reporting, placement and benchmarks using synthetic data.</p>
+          </div>
+        </div>
+        <section className="panel">
+          <div className="bar">
+            <div>
+              <h2>1. Check a report</h2>
+              <p>Choose English to see how simulated AI handles a missing group size.</p>
+            </div>
+            <Link to="/report">Try sample report</Link>
+          </div>
+          <div className="bar">
+            <div>
+              <h2>2. Review proposed placements</h2>
+              <p>Review group sizes, shelter availability and the proposed matches on the map.</p>
+            </div>
+            <Link to="/allocation">Open Allocation Engine</Link>
+          </div>
+          <div className="bar">
+            <div>
+              <h2>3. Compare the results</h2>
+              <p>Change the scenario in Analytics to compare greedy and optimized placement.</p>
+            </div>
+            <Link to="/analytics">Compare strategies</Link>
+          </div>
+        </section>
+        <p>Last-bed races and replanning are available in the local workspace.</p>
       </div>
     )
   return (

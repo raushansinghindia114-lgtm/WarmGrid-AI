@@ -13,7 +13,7 @@ vi.mock("./Map", () => ({
 it("focuses only recommended placements without exposing benchmark or approval controls", () => {
   const city = {
     requests: [{ id: "abc", priority: "HIGH", people_count: 3 }],
-    shelters: [{ id: "site", name: "Simulated North", available_capacity: 7 }],
+    shelters: [{ id: "site", name: "Simulated North", status: "CLOSED", available_capacity: 7 }],
     summary: { reserved_capacity: 0, available_capacity: 7 },
     allocations: ["abc", "def", "ghi"].map((id) => ({
       id,
@@ -29,6 +29,7 @@ it("focuses only recommended placements without exposing benchmark or approval c
     </MemoryRouter>,
   );
   expect(screen.getByText("abc,def")).toBeVisible();
+  expect(screen.getAllByRole("cell", { name: "0" })).toHaveLength(2);
   fireEvent.click(screen.getByLabelText("Map request ABC"));
   expect(screen.getByText("abc")).toBeVisible();
   fireEvent.click(screen.getByText("Show all on map"));

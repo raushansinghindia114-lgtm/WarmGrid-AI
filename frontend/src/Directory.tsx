@@ -3,6 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { ChevronRight, MapPin, Search } from 'lucide-react'
 import {
   openBeds,
+  interactive,
+  active,
   type Site,
   type Person,
   type City,
@@ -42,12 +44,14 @@ export function filterRows(rows: Row[], text: string, filter: string, extra: str
           .includes(text.trim().toLowerCase())
       )
         return false
-      if (filter && status(r) !== filter && (!('total_capacity' in r) || room(r) !== filter))
+      if (filter === 'Active') {
+        if (!('priority' in r) || !active(r)) return false
+      } else if (filter && status(r) !== filter && (!('total_capacity' in r) || room(r) !== filter))
         return false
       if (!extra) return true
       if ('priority' in r)
         return extra === 'Urgent'
-          ? priorities.indexOf(r.priority) < 2 && !['COMPLETED', 'CANCELLED'].includes(r.status)
+          ? priorities.indexOf(r.priority) < 2 && active(r)
           : r.priority === extra
       return 'accessibility' in r && r.accessibility.includes(extra)
     })
@@ -63,15 +67,30 @@ export function filterRows(rows: Row[], text: string, filter: string, extra: str
 }
 export const paginate = <T,>(rows: T[], page: number) => rows.slice((page - 1) * 10, page * 10)
 export default function Directory({ city, kind }: { city: City; kind: Kind }) {
-  const local = useProvider().data?.database === 'local'
+  const local = interactive(useProvider().data?.database)
   const [params, setParams] = useSearchParams(),
     [text, setText] = useState(''),
-    [filter, change] = useState(''),
-    [extra, setExtra] = useState(params.has('urgent') ? 'Urgent' : ''),
     [page, go] = useState(1)
   const req = kind === 'requests',
     site = kind === 'shelters',
     [sort, order] = useState(req ? 'Newest' : 'Name')
+  const statuses = req
+    ? ['Active', ...states]
+    : site
+      ? ['OPEN', 'Available', 'Limited', 'FULL', 'CLOSED']
+      : ['Available', 'Unavailable']
+  const extras = req
+    ? [...priorities, 'Urgent']
+    : [...new Set(city.shelters.flatMap((s) => s.accessibility))]
+  const filter = statuses.find((s) => s === params.get('status')) ?? ''
+  const extra = req && params.has('urgent') ? 'Urgent' : extras.find((s) => s === params.get('extra')) ?? ''
+  function updateParam(key: string, value: string) {
+    const next = new URLSearchParams(params)
+    if (key === 'extra') next.delete('urgent')
+    if (value) next.set(key, value)
+    else next.delete(key)
+    setParams(next, { replace: true })
+  }
   const rows = filterRows(city[kind], text, filter, extra, sort),
     selected = city[kind].find((r) => r.id === params.get('id'))
   const pages = Math.max(1, Math.ceil(rows.length / 10)),
@@ -106,27 +125,17 @@ export default function Directory({ city, kind }: { city: City; kind: Kind }) {
           <Select
             title="Status"
             empty="All statuses"
-            options={
-              req
-                ? states
-                : site
-                  ? ['OPEN', 'Available', 'Limited', 'FULL', 'CLOSED']
-                  : ['Available', 'Unavailable']
-            }
+            options={statuses}
             value={filter}
-            onChange={change}
+            onChange={(value) => updateParam('status', value)}
           />
           {(req || site) && (
             <Select
               title={req ? 'Priority' : 'Accessibility'}
-              options={
-                req
-                  ? [...priorities, 'Urgent']
-                  : [...new Set(city.shelters.flatMap((s) => s.accessibility))]
-              }
+              options={extras}
               empty={req ? 'All priorities' : 'All access'}
               value={extra}
-              onChange={setExtra}
+              onChange={(value) => updateParam('extra', value)}
             />
           )}
           <Select
@@ -150,7 +159,7 @@ export default function Directory({ city, kind }: { city: City; kind: Kind }) {
               {paginate(rows, current).map((r) => (
                 <tr key={r.id}>
                   <td>
-                    <button className="text" onClick={() => setParams({ id: r.id })}>
+                    <button className="text" onClick={() => updateParam('id', r.id)}>
                       {title(r)}
                     </button>
                     <small>
@@ -198,7 +207,7 @@ export default function Directory({ city, kind }: { city: City; kind: Kind }) {
                     <Badge value={status(r)} />
                   </td>
                   <td>
-                    <button aria-label={'View ' + title(r)} onClick={() => setParams({ id: r.id })}>
+                    <button aria-label={'View ' + title(r)} onClick={() => updateParam('id', r.id)}>
                       <ChevronRight />
                     </button>
                   </td>
@@ -234,14 +243,14 @@ export default function Directory({ city, kind }: { city: City; kind: Kind }) {
           }
           city={city}
           row={selected}
-          close={() => setParams({})}
+          close={() => updateParam('id', '')}
         />
       )}
     </div>
   )
 }
 function Details({ row: r, city, close }: { row: Row; city: City; close: () => void }) {
-  const local = useProvider().data?.database === 'local'
+  const local = interactive(useProvider().data?.database)
   const op = useOperation()
   function save(e: FormEvent<HTMLFormElement>, site: Site) {
     e.preventDefault()
@@ -356,7 +365,7 @@ function VolunteerInfo({ row: r }: { row: Person }) {
   )
 }
 function RequestInfo({ r, city, close }: { r: Incident; city: City; close: () => void }) {
-  const local = useProvider().data?.database === 'local'
+  const local = interactive(useProvider().data?.database)
   const op = useOperation()
   const transitions: Record<string, string[]> = {
     PENDING: ['REVIEWED', 'CANCELLED'],

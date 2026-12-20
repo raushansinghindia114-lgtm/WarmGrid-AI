@@ -84,7 +84,18 @@ def analyze_report(
 @router.post("/ai/confirm-report")
 def confirm_report(body: Review, key: IdempotencyKey, request: Request, db: Database):
     """Local simulated reviewer only. Commit one reviewed request, audit and retry receipt."""
-    local_only(request)
+    if not getattr(request.state, "simulation", None):
+        local_only(request)
+    else:
+        # Keep arbitrary notes and exact map points out of visitor storage.
+        coords = body.coordinates
+        body = body.model_copy(update={
+            "coordinates": coords.model_copy(update={
+                "latitude": round(coords.latitude, 3),
+                "longitude": round(coords.longitude, 3),
+            }),
+            "override_reason": "Simulation override" if body.override_reason else None,
+        })
     receipt = approve(body, key, db, request.app.state.settings, weather)
     return {
         "request_id": receipt.request_id,
@@ -127,7 +138,9 @@ def status(request: Request):
         "weather_mode": settings.weather_mode,
         "simulation_mode": True,
         "inference_access": "verified" if counters["validated_bedrock"] else "unverified",
-        "database": "public" if settings.warmgrid_env == "production" else "local",
+        "database": "sandbox" if getattr(request.state, "simulation", None) else (
+            "public" if settings.warmgrid_env == "production" else "local"
+        ),
         "enable_demo": settings.enable_demo,
         "browser_test": settings.warmgrid_env == "test"
         and settings.dynamodb_table.startswith("warmgrid-e2e-"),

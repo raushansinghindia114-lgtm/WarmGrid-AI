@@ -4,15 +4,15 @@ During a cold wave, the closest shelter might have two beds left for a family of
 
 [Try the public demo](https://main.d272owyxhor855.amplifyapp.com) · [Local setup](#local-setup) · [Architecture](docs/architecture.md) · [Testing](docs/testing.md)
 
-**Hackathon simulation only.** All demo data is synthetic. No real dispatch, bookings or personal reports. The public demo uses fixed examples and simulated AI. Only the local workflow supports interactive reservations and optional authenticated Bedrock calls.
+**Hackathon simulation only.** Use synthetic data only. No real dispatch or shelter bookings. The hosted planner runs OR-Tools with simulated AI and weather. Reservations affect only your browser's two-hour session. Live Bedrock remains an authenticated local option.
 
 ## Try it in a minute
 
-1. Open **AI Report** and try a fixed multilingual example. Review the group size and missing details.
-2. Open **Allocation Engine** and focus one of the five saved recommendations to see the group and proposed shelter. The map shows straight lines.
-3. In **Analytics**, compare greedy and optimized placements. Scroll down for the saved Bedrock results.
+1. Open [AI Report](https://main.d272owyxhor855.amplifyapp.com/report), choose **Hinglish sample** and analyze it. Review the group details, choose a simulated location and approve the request.
+2. Click **Plan allocation** or open [Allocation Engine](https://main.d272owyxhor855.amplifyapp.com/allocation) directly. Select reviewed groups and choose **Generate preview**. Click **Approve** and **Confirm reservation**. Check the available beds in Overview. Return to confirmed reservations and cancel to release the beds.
+3. In [Analytics](https://main.d272owyxhor855.amplifyapp.com/analytics), compare greedy and optimized placements. Scroll down for the saved Bedrock results. Use **Reset simulation** to start fresh.
 
-| Synthetic Delhi overview | Read-only placement review |
+| Synthetic Delhi overview | Interactive allocation preview |
 | --- | --- |
 | ![Map and request queue](docs/overview.png) | ![Proposed placements](docs/allocation.png) |
 
@@ -23,18 +23,20 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 ```mermaid
 flowchart LR
   subgraph Public demo in Sydney
-    A[React on Amplify] --> B[API Gateway] --> C[FastAPI on Lambda]
+    A[React on Amplify] --> B[API Gateway] --> C[FastAPI and OR-Tools on Lambda]
     E[ECR image] -.-> C
-    C -->|Read only| D[(DynamoDB)]
+    C -->|Preview| H[Human review]
+    H -->|Confirm or cancel| C
+    C -->|Isolated transactions| D[(DynamoDB)]
     C --> F[CloudWatch logs]
   end
   subgraph Local simulation
-    G[Report review] --> H[OR-Tools proposal] --> I[Human approval] --> J[(DynamoDB Local)]
+    G[Report review] --> L[OR-Tools proposal] --> I[Human approval] --> J[(DynamoDB Local)]
     K[Optional Bedrock extraction] --> G
   end
 ```
 
-The model suggests facts from a report. Deterministic rules check the evidence. The planner considers capacity and group requirements. A recommendation holds no beds until a reviewer approves it locally.
+The model suggests facts from a report. Deterministic rules check the evidence. The planner considers capacity and group requirements. A recommendation holds no beds until a reviewer approves it.
 
 ## What we measured
 
@@ -203,7 +205,7 @@ Open [the dashboard](http://127.0.0.1:5173/). Check **API online** in the sideba
 | `/demo` | Run isolated scenarios without changing the seeded inventory. |
 | `/guide` | Read the original prototype and role descriptions. |
 
-For a three-minute walkthrough, start with **Compare Both** in Demo Lab. Follow the two groups and bed counts as the algorithms place whole families. Try the English fixture in **Multilingual report**, supply a missing count and approve a disposable preview. **Last bed** races two genuine transactions. **Stale proposal** closes a shelter between preview and approval and requests a fresh recommendation. Review the previous and replacement shelters and choose **Approve alternative**, then **Reset Simulation**. The last two use `POST /api/v1/demo/transactions/{scenario}` with `last-bed` or `stale` on DynamoDB Local. Finish in Analytics with the 1,000-request accessibility comparison.
+For a three-minute local walkthrough, start with **Compare Both** in Demo Lab. Follow the two groups and bed counts as the algorithms place whole families. Try the English fixture in **Multilingual report**, supply a missing count and approve a disposable preview. **Last bed** races two genuine transactions. **Stale proposal** closes a shelter between preview and approval and requests a fresh recommendation. Review the previous and replacement shelters and choose **Approve alternative**, then **Reset Simulation**. The last two use `POST /api/v1/demo/transactions/{scenario}` with `last-bed` or `stale` on DynamoDB Local. Finish in Analytics with the 1,000-request accessibility comparison.
 
 To demonstrate recovery in the main workspace, select a reviewed request in Allocation Engine and generate a preview. In a second tab, close its shelter from Shelters, keeping the physical free count unchanged. Try to confirm the original preview. Inspect the amber comparison, select **Review alternative** and approve in the confirmation dialog. Reopen the original shelter and cancel the demo booking, or prepare a fresh table for the next recording.
 

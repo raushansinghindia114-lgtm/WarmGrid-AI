@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: WarmGrid read-only synthetic demonstration in Sydney
+Description: WarmGrid synthetic demonstration with isolated visitor reservations in Sydney
 Parameters:
   ImageUri:
     Type: String
@@ -72,6 +72,18 @@ Resources:
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt Logs.Arn
+        - PolicyName: WarmGridTemporaryVisitorWrites
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:PutItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt Inventory.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ['Sim#*']
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
   Backend:
     Type: AWS::Lambda::Function
     Properties:

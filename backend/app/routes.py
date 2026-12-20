@@ -59,7 +59,11 @@ router = APIRouter(
 
 def get_store(request: Request) -> Store:
     # Keep the resource request-scoped so concurrent requests never share it.
-    return Store(connect(request.app.state.settings))
+    from .sandbox import SessionTable
+
+    table = connect(request.app.state.settings)
+    token = getattr(request.state, "simulation", None)
+    return Store(SessionTable(table, token) if token else table)
 
 
 Database = Annotated[Store, Depends(get_store)]
@@ -98,6 +102,10 @@ def create_shelter(body: Shelter, db: Database) -> Shelter:
 
 @router.patch("/shelters/{id}", tags=["Shelters"])
 def update_shelter(id: UUID, body: ShelterPatch, db: Database) -> Shelter:
+    from .sandbox import SessionTable
+
+    if isinstance(db.table, SessionTable) and body.model_fields_set - {"status", "available_capacity"}:
+        raise DomainError("inventory_only", "Only simulated inventory edits are allowed.", 403)
     return services.edit_shelter(db, id, body)
 
 

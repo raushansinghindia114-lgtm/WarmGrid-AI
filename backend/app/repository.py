@@ -18,6 +18,7 @@ from .models import (
     Volunteer,
 )
 from .proposal_repository import ProposalRepository, Snapshot
+from .sandbox import SessionTable, scoped_item, scoped_key, version_check
 
 
 def item_for(record: Record) -> dict:
@@ -71,7 +72,7 @@ class Repository[T: Record]:
     def replace(self, record: T, revision: str) -> T:
         try:
             self.table.put_item(
-                Item=item_for(record), ConditionExpression=Attr("revision").eq(revision)
+                Item=item_for(record), ConditionExpression=version_check(self.table, record, revision)
             )
         except self.client.exceptions.ConditionalCheckFailedException as exc:
             raise Conflict() from exc
@@ -88,6 +89,16 @@ class Repository[T: Record]:
     def snapshots(
         self, *, state=None, cursor: UUID | None = None, page_size: int = 100, **filters
     ) -> Iterator[tuple[T, str]]:
+        if isinstance(self.table, SessionTable):
+            for item in self.table.rows(self.kind):
+                if cursor and item["id"] <= str(cursor):
+                    continue
+                row = self.decode(item)
+                if state is not None and getattr(row, "status", getattr(row, "availability", None)) != state:
+                    continue
+                if all(v is None or getattr(row, k) == v for k, v in filters.items()):
+                    yield row, item["revision"]
+            return
         options = {"TableName": self.table.name}
         if state is None:
             condition = Key("kind").eq(self.kind)
@@ -160,8 +171,8 @@ class Store:
                 {
                     "Put": {
                         "TableName": self.table.name,
-                        "Item": item_for(record),
-                        **transaction_condition(Attr("revision").eq(revision)),
+                        "Item": scoped_item(self.table, item_for(record)),
+                        **transaction_condition(version_check(self.table, record, revision)),
                     }
                 }
             )
@@ -170,8 +181,8 @@ class Store:
                 {
                     "ConditionCheck": {
                         "TableName": self.table.name,
-                        "Key": {"kind": type(record).__name__, "id": str(record.id)},
-                        **transaction_condition(Attr("revision").eq(revision)),
+                        "Key": scoped_key(self.table, {"kind": type(record).__name__, "id": str(record.id)}),
+                        **transaction_condition(version_check(self.table, record, revision)),
                     }
                 }
             )
@@ -180,7 +191,7 @@ class Store:
                 {
                     "Put": {
                         "TableName": self.table.name,
-                        "Item": item_for(record),
+                        "Item": scoped_item(self.table, item_for(record)),
                         **transaction_condition(Attr("id").not_exists()),
                     }
                 }
@@ -191,7 +202,7 @@ class Store:
                 {
                     "Put": {
                         "TableName": self.table.name,
-                        "Item": item,
+                        "Item": scoped_item(self.table, item),
                         **transaction_condition(condition),
                     }
                 }

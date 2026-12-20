@@ -1,5 +1,13 @@
 # Sydney public demo runbook
 
+## Interactive visitor update
+
+Build the hosted frontend with `VITE_VISITOR_SESSIONS=true` and the existing `VITE_API_BASE_URL`. Use only synthetic data. Verify approval, replay, reload, isolation in a separate browser profile and release. Without a session, shared writes must still return 403. Use the [architecture notes](architecture.md) for session expiry and limits.
+
+The Lambda release uses ECR tag `visitor-b329874f5a8c`. CloudFormation rejected its update credentials and rolled back. The Lambda image and the role’s `WarmGridTemporaryVisitorWrites` inline policy were updated directly. The stack still references the prior release. Reconcile the image parameter and role policy with the revised template before the next stack operation. To roll back, restore the prior frontend, restore the previous Lambda image digest, and remove only the visitor write policy. Leave the shared data intact. The scan still reports 24 high findings. Keep this temporary and demo-only.
+
+## Original read-only release
+
 Phase 8 uses one Sydney project and manual Amplify hosting. Release commands can affect AWS or incur charges. Use [local checks](testing.md) first.
 
 [Open WarmGrid AI](https://main.d272owyxhor855.amplifyapp.com) · [Backend health](https://nylf2nup8e.execute-api.ap-southeast-2.amazonaws.com/api/v1/health)
@@ -20,9 +28,9 @@ Use AWS Settings → View all projects → Overview → Additional Info to verif
 
 - Require separate release approval, a scanned immutable image, permission to create the named resources and pass the execution role, and permission to publish the manual artifact. Check for conflicting names before creating anything.
 - Create one private ECR repository and one Amplify Hosting app with a main branch. The [CloudFormation template](../infrastructure/public.yaml) manages one on-demand table with one GSI, a log group, one role with inline permissions, one image function, and one HTTP API with integration, route, invoke permission and default stage.
-- The role trusts Lambda only. It gets `dynamodb:GetItem` and `dynamodb:Query` on the synthetic table and by_state index plus `logs:CreateLogStream` and `logs:PutLogEvents` on this function's log group. API Gateway invocation is scoped to this API. Verify Lambda can retrieve the image via the [ECR repository policy](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html). Grant no runtime provisioning, writes, scans or Bedrock privileges.
+- The role trusts Lambda only. It gets `dynamodb:GetItem` and `dynamodb:Query` on the synthetic table and by_state index plus `logs:CreateLogStream` and `logs:PutLogEvents` on this function's log group. API Gateway invocation is scoped to this API. Verify Lambda can retrieve the image via the [ECR repository policy](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html). The separate visitor policy allows PutItem and ConditionCheckItem only for partition keys starting with `Sim#`. Grant no runtime provisioning, shared inventory writes, scans or Bedrock privileges.
 - Use the reviewed operator importer below only on the stack-owned table. It reproduces the 105 synthetic fixtures using the stack creation time, verifies existing payloads, uses conditional inserts and reads back the result. It cannot replace differing data. The deployed app never seeds.
-- No identity service or real dispatch is provided. Public access is read-only with fixed simulated multilingual examples. Use the local demo for last-bed races, stale proposals, interactive reporting, benchmarks and human approval. The local demo uses temporary tables and process-local timers that cannot isolate distributed users. Future public writes need authenticated roles, session isolation, retention and abuse controls. Future paid AI requires explicit approval, a shared quota, an invocation policy scoped to the approved model and independent testing. Open-Meteo would need outbound HTTPS and provider review. Neither live service is enabled.
+- No identity service or real dispatch is provided. Visitors can review, reserve and release synthetic placements inside their own sessions. Use the local demo for last-bed races, stale proposal exercises and benchmark execution. The local demo uses temporary tables and process-local timers that cannot isolate distributed users. Shared production writes need authenticated roles, session isolation, retention and abuse controls. Future paid AI requires explicit approval, a shared quota, an invocation policy scoped to the approved model and independent testing. Open-Meteo would need outbound HTTPS and provider review. Neither live service is enabled.
 
 ## Configuration
 
@@ -89,6 +97,7 @@ Set `$project` to the independently confirmed project ID. Run from the root with
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.seed_public --confirm-project $project
+$env:VITE_VISITOR_SESSIONS = 'true'
 $env:VITE_API_BASE_URL = 'https://nylf2nup8e.execute-api.ap-southeast-2.amazonaws.com/api/v1'
 npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run build

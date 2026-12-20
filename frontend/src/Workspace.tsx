@@ -19,7 +19,7 @@ import {
   CheckCircle,
   MessageSquareText,
 } from 'lucide-react'
-import { loadCity, Notify, api, useProvider, type Weather } from './data'
+import { loadCity, Notify, api, useProvider, interactive, resetSimulation, type Weather } from './data'
 import { ErrorBox, Dialog } from './ui'
 import './workspace.css'
 const Guide = lazy(() => import('./App'))
@@ -61,7 +61,8 @@ function Loading() {
   return <div aria-label="Loading workspace" role="status" className="skeleton" />
 }
 function Shell() {
-  const { pathname } = useLocation(),
+  const { pathname: rawPath, search } = useLocation(),
+    pathname = rawPath.replace(/\/+$/, '') || '/',
     client = useQueryClient()
   const [compact, toggle] = useState(false),
     [mobile, open] = useState(false),
@@ -73,7 +74,7 @@ function Shell() {
     refetchInterval: 30000,
   })
   const provider = useProvider()
-  const readOnly = provider.data?.database !== 'local'
+  const readOnly = !interactive(provider.data?.database)
   const sky = useQuery({
     queryKey: ['delhi'],
     queryFn: () => api<Weather>('weather?latitude=28.61&longitude=77.21&confirmed=true'),
@@ -221,10 +222,16 @@ function Shell() {
             </span>
           </header>
           <main>
+            {provider.data?.database === 'sandbox' && (
+              <div className="notice bar bare">
+                <span>Interactive simulation · Synthetic data only · Reservations last up to 2 hours. No real dispatch.</span>
+                <button onClick={resetSimulation}>Reset simulation</button>
+              </div>
+            )}
             {provider.data?.database === 'public' && (
               <div className="notice">
-                Read-only synthetic demo. Reporting, reservations and transaction demos require the
-                local workspace.
+                Read-only synthetic demo. Creating requests, reserving beds and testing transactions
+                require the local workspace.
               </div>
             )}
             <Boundary key={path}>
@@ -241,21 +248,18 @@ function Shell() {
                 ) : needsMode && provider.error ? (
                   <ErrorBox error={provider.error} retry={() => provider.refetch()} />
                 ) : path === '/report' && readOnly ? (
-                  <>
-                    <Demo readOnly report enabled={provider.data?.enable_demo} />
-                    <Link to="/demo">Demo Lab</Link>
-                  </>
+                  <Demo readOnly report enabled={provider.data?.enable_demo} />
                 ) : path === '/report' ? (
                   <Report mode={provider.data?.mode} />
                 ) : path === '/analytics' ? (
                   <Analytics />
                 ) : path === '/demo' ? (
                   <Demo
-                    readOnly={readOnly}
+                    readOnly={provider.data?.database !== 'local'}
                     enabled={provider.data?.enable_demo}
                   />
                 ) : path === '/map' ? (
-                  <LiveMap city={d!} />
+                  <LiveMap key={search} city={d!} />
                 ) : path === '/allocation' && readOnly ? (
                   <Recommendations city={d!} />
                 ) : path === '/allocation' ? (
@@ -350,7 +354,8 @@ export function Services({
           ? 'Synthetic'
           : 'Imported',
     Database:
-      database === 'public' ? 'DynamoDB (read-only)' : database === 'local' ? 'Local' : 'Unknown',
+      database === 'sandbox' ? 'DynamoDB (isolated simulation)' :
+        database === 'public' ? 'DynamoDB (read-only)' : database === 'local' ? 'Local' : 'Unknown',
   }
   return (
     <>

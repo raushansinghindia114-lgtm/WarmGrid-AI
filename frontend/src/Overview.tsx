@@ -53,7 +53,7 @@ export default function Overview({ city, readOnly }: { city: City; readOnly?: bo
       rows.length,
       ClipboardList,
       s.total_requests + ' total requests',
-      '/requests',
+      '/requests?status=Active',
       'teal',
     ],
     [
@@ -61,7 +61,7 @@ export default function Overview({ city, readOnly }: { city: City; readOnly?: bo
       s.available_capacity,
       BedDouble,
       s.total_capacity.toLocaleString('en-US') + ' total beds',
-      '/shelters',
+      '/shelters?status=OPEN',
       'blue',
     ],
     [
@@ -69,7 +69,7 @@ export default function Overview({ city, readOnly }: { city: City; readOnly?: bo
       s.available_volunteers,
       Users,
       s.total_volunteers + ' registered',
-      '/volunteers',
+      '/volunteers?status=Available',
       'violet',
     ],
     ['Urgent requests', urgent, TriangleAlert, 'Critical & high priority', '/requests?urgent=1', 'red'],
@@ -105,7 +105,7 @@ export default function Overview({ city, readOnly }: { city: City; readOnly?: bo
           </p>
         </div>
         <div className="actions">
-          <Link className="btn" to="/allocation">
+          <Link className="btn" to={readOnly ? '/analytics' : '/allocation'}>
             <Workflow />
             {readOnly ? 'Compare strategies' : 'Run Optimization'}
           </Link>
@@ -264,7 +264,7 @@ export default function Overview({ city, readOnly }: { city: City; readOnly?: bo
           <h2>Recent allocation activity</h2>
           <Link to="/demo">
             <FlaskConical />
-            Run Demo
+            {readOnly ? 'Open Demo Lab' : 'Run Demo'}
           </Link>
         </div>
         {recent.map((a) => (

@@ -834,6 +834,9 @@
   grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
   gap: 10px;
 }
+.allocationPreview .stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .stats div,
 .node {
   background: #f6f9fb;
